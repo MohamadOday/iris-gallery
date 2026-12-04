@@ -1491,6 +1491,12 @@ internal fun PhotoViewer(
                 LaunchedEffect(pagerState.currentPage) {
                     if (pagerState.currentPage != lastFilmstripPage) {
                         val target = (pagerState.currentPage - 2).coerceAtLeast(0)
+                        val firstVisible = filmstripListState.firstVisibleItemIndex
+                        val distance = kotlin.math.abs(target - firstVisible)
+                        if (distance > 10) {
+                            val jump = if (target > firstVisible) target - 5 else target + 5
+                            filmstripListState.scrollToItem(jump.coerceAtLeast(0))
+                        }
                         filmstripListState.animateScrollToItem(target)
                         lastFilmstripPage = pagerState.currentPage
                     }
