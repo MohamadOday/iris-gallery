@@ -719,4 +719,6 @@
     <string name="settings_multi_stage_zoom_title">多级缩放</string>
     <string name="settings_multi_stage_zoom_desc">双击在适应屏幕、填满屏幕和 1:1 原始像素大小之间循环</string>
     <string name="format_svg">SVG</string>
+    <string name="settings_video_live_scrub_title">实时预览</string>
+    <string name="settings_video_live_scrub_desc">拖动进度条时直接更新视频画面，而不是显示缩略图预览</string>
 </resources>

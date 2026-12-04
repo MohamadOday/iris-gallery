@@ -754,4 +754,6 @@
     <string name="settings_multi_stage_zoom_title">تكبير متعدد المراحل</string>
     <string name="settings_multi_stage_zoom_desc">النقر المزدوج يتنقل بين ملاءمة الشاشة، ملء الشاشة، والحجم الأصلي 1:1</string>
     <string name="format_svg">SVG</string>
+    <string name="settings_video_live_scrub_title">معاينة مباشرة</string>
+    <string name="settings_video_live_scrub_desc">تحديث إطار الفيديو أثناء سحب شريط التمرير بدلاً من عرض معاينة مصغرة</string>
 </resources>

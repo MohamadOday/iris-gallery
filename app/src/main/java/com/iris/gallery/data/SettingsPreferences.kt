@@ -184,6 +184,7 @@ data class SettingsState(
     val loopVideo: Boolean = true,
     val videoDoubleTapToZoom: Boolean = false,
     val videoGestureControls: Boolean = true,
+    val videoLiveScrub: Boolean = true,
     val showViewerUserComments: Boolean = true,
     val viewerHeaderStyle: ViewerHeaderStyle = ViewerHeaderStyle.DATE,
     val showViewerPageCount: Boolean = true,
@@ -303,6 +304,7 @@ class SettingsPreferences(context: Context) {
     fun setLoopVideo(loop: Boolean) = update { copy(loopVideo = loop) }
     fun setVideoDoubleTapToZoom(enabled: Boolean) = update { copy(videoDoubleTapToZoom = enabled) }
     fun setVideoGestureControls(enabled: Boolean) = update { copy(videoGestureControls = enabled) }
+    fun setVideoLiveScrub(enabled: Boolean) = update { copy(videoLiveScrub = enabled) }
     fun setShowViewerUserComments(show: Boolean) = update { copy(showViewerUserComments = show) }
     fun setViewerHeaderStyle(style: ViewerHeaderStyle) = update { copy(viewerHeaderStyle = style) }
     fun setShowViewerPageCount(show: Boolean) = update { copy(showViewerPageCount = show) }
@@ -636,6 +638,7 @@ class SettingsPreferences(context: Context) {
             loopVideo = prefs.getBoolean("loop_video", true),
             videoDoubleTapToZoom = prefs.getBoolean("video_double_tap_to_zoom", false),
             videoGestureControls = prefs.getBoolean("video_gesture_controls", true),
+            videoLiveScrub = prefs.getBoolean("video_live_scrub", true),
             showViewerUserComments = prefs.getBoolean("show_viewer_user_comments", true),
             viewerHeaderStyle = runCatching { ViewerHeaderStyle.valueOf(prefs.getString("viewer_header_style", null).orEmpty()) }.getOrDefault(ViewerHeaderStyle.DATE),
             showViewerPageCount = prefs.getBoolean("show_viewer_page_count", true),
@@ -744,6 +747,7 @@ class SettingsPreferences(context: Context) {
             .putBoolean("loop_video", state.loopVideo)
             .putBoolean("video_double_tap_to_zoom", state.videoDoubleTapToZoom)
             .putBoolean("video_gesture_controls", state.videoGestureControls)
+            .putBoolean("video_live_scrub", state.videoLiveScrub)
             .putBoolean("show_viewer_user_comments", state.showViewerUserComments)
             .putString("viewer_header_style", state.viewerHeaderStyle.name)
             .putBoolean("show_viewer_page_count", state.showViewerPageCount)
