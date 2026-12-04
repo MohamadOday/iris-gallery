@@ -390,6 +390,8 @@ internal fun PhotoViewer(
     var editSheetTarget by remember { mutableStateOf<MediaImage?>(null) }
     var showPairedShareDialog by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
+    val filmstripListState = rememberLazyListState()
+    var lastFilmstripPage by remember { mutableStateOf(-1) }
     var previewPopupImage by remember { mutableStateOf<MediaImage?>(null) }
     var showRotateTipBanner by remember { mutableStateOf(false) }
 
@@ -1486,11 +1488,18 @@ internal fun PhotoViewer(
                     }
                 }
 
-                val filmstripListState = rememberLazyListState()
                 LaunchedEffect(pagerState.currentPage) {
-                    filmstripListState.animateScrollToItem(
-                        (pagerState.currentPage - 2).coerceAtLeast(0)
-                    )
+                    if (pagerState.currentPage != lastFilmstripPage) {
+                        val target = (pagerState.currentPage - 2).coerceAtLeast(0)
+                        val firstVisible = filmstripListState.firstVisibleItemIndex
+                        val distance = kotlin.math.abs(target - firstVisible)
+                        if (distance > 10) {
+                            val jump = if (target > firstVisible) target - 5 else target + 5
+                            filmstripListState.scrollToItem(jump.coerceAtLeast(0))
+                        }
+                        filmstripListState.animateScrollToItem(target)
+                        lastFilmstripPage = pagerState.currentPage
+                    }
                 }
                 Surface(
                     color = Color.Black.copy(alpha = 0.65f),
