@@ -460,6 +460,9 @@ fun SettingsScreen(
         val videoGesturesTitle = stringResource(R.string.settings_video_gesture_controls_title)
         val videoGesturesDesc = stringResource(R.string.settings_video_gesture_controls_desc)
         val showVideoGestures = viewerSectionMatch || matches(videoGesturesTitle, videoGesturesDesc)
+        val videoLiveScrubTitle = stringResource(R.string.settings_video_live_scrub_title)
+        val videoLiveScrubDesc = stringResource(R.string.settings_video_live_scrub_desc)
+        val showVideoLiveScrub = viewerSectionMatch || matches(videoLiveScrubTitle, videoLiveScrubDesc)
         val userCommentsTitle = stringResource(R.string.settings_show_user_comments_title)
         val userCommentsDesc = stringResource(R.string.settings_show_user_comments_desc)
         val showUserComments = viewerSectionMatch || matches(userCommentsTitle, userCommentsDesc)
@@ -1678,6 +1681,16 @@ fun SettingsScreen(
                             subtitle = videoGesturesDesc,
                             checked = settings.videoGestureControls,
                             onCheckedChange = { preferences.setVideoGestureControls(it) }
+                        )
+                    }
+                }
+                if (showVideoLiveScrub) {
+                    add {
+                        SettingsSwitchRow(
+                            title = videoLiveScrubTitle,
+                            subtitle = videoLiveScrubDesc,
+                            checked = settings.videoLiveScrub,
+                            onCheckedChange = { preferences.setVideoLiveScrub(it) }
                         )
                     }
                 }

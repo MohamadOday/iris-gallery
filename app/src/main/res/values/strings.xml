@@ -427,6 +427,8 @@
     <string name="settings_video_double_tap_zoom_desc">Double-tap center to zoom video instead of play/pause</string>
     <string name="settings_video_gesture_controls_title">Gesture controls</string>
     <string name="settings_video_gesture_controls_desc">Swipe up or down on the left and right sides to adjust brightness and volume</string>
+    <string name="settings_video_live_scrub_title">Live preview</string>
+    <string name="settings_video_live_scrub_desc">Update the video frame while dragging the seek bar instead of showing a thumbnail preview</string>
     <string name="settings_show_user_comments_title">Show comments overlay</string>
     <string name="settings_show_user_comments_desc">Display embedded user comments and notes directly on photos in the viewer</string>
     <string name="settings_show_filmstrip_title">Thumbnail filmstrip</string>

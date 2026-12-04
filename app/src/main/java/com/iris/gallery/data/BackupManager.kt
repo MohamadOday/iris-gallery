@@ -206,6 +206,7 @@ object BackupManager {
         put("loopVideo", s.loopVideo)
         put("videoDoubleTapToZoom", s.videoDoubleTapToZoom)
         put("videoGestureControls", s.videoGestureControls)
+        put("videoLiveScrub", s.videoLiveScrub)
         put("showViewerUserComments", s.showViewerUserComments)
         put("viewerHeaderStyle", s.viewerHeaderStyle.name)
         put("showViewerPageCount", s.showViewerPageCount)
@@ -333,6 +334,7 @@ object BackupManager {
             loopVideo = obj.optBoolean("loopVideo", defaults.loopVideo),
             videoDoubleTapToZoom = obj.optBoolean("videoDoubleTapToZoom", defaults.videoDoubleTapToZoom),
             videoGestureControls = obj.optBoolean("videoGestureControls", defaults.videoGestureControls),
+            videoLiveScrub = obj.optBoolean("videoLiveScrub", defaults.videoLiveScrub),
             showViewerUserComments = obj.optBoolean("showViewerUserComments", defaults.showViewerUserComments),
             viewerHeaderStyle = parseEnum(obj.optString("viewerHeaderStyle"), defaults.viewerHeaderStyle),
             showViewerPageCount = obj.optBoolean("showViewerPageCount", defaults.showViewerPageCount),

@@ -720,4 +720,6 @@
     <string name="settings_multi_stage_zoom_title">Zoom à plusieurs étapes</string>
     <string name="settings_multi_stage_zoom_desc">Le double appui alterne entre ajuster, remplir et taille réelle 1:1</string>
     <string name="format_svg">SVG</string>
+    <string name="settings_video_live_scrub_title">Aperçu en direct</string>
+    <string name="settings_video_live_scrub_desc">Mettre à jour l\'image vidéo pendant le glissement du curseur au lieu d\'afficher une vignette d\'aperçu</string>
 </resources>

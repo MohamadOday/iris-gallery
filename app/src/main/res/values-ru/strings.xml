@@ -502,4 +502,6 @@
     <string name="search_files_placeholder">Поиск фото, видео, форматов…</string>
     <string name="empty_search_files">Нет файлов, соответствующих "%1$s"</string>
     <string name="action_search">Поиск</string>
+    <string name="settings_video_live_scrub_title">Кадры при перемотке</string>
+    <string name="settings_video_live_scrub_desc">Обновлять кадр видео при перетаскивании ползунка вместо показа миниатюры предпросмотра</string>
 </resources>

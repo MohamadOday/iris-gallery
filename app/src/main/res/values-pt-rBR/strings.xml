@@ -820,4 +820,6 @@
     <string name="dialog_overwrite_original_title">Sobrescrever original</string>
     <string name="dialog_overwrite_original_desc">Substituir o arquivo original em vez de salvar uma cópia</string>
     <string name="toast_edited_overwritten">Imagem original substituída</string>
+    <string name="settings_video_live_scrub_title">Visualização ao vivo</string>
+    <string name="settings_video_live_scrub_desc">Atualizar o quadro do vídeo ao arrastar o controle deslizante em vez de mostrar uma miniatura de visualização</string>
 </resources>

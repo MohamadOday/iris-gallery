@@ -855,4 +855,6 @@
     <string name="library_edit_order">Zmień kolejność elementów</string>
     <string name="library_reset_order">Resetuj kolejność</string>
     <string name="toast_press_back_again_to_exit">Naciśnij przycisk Wstecz ponownie, aby wyjść</string>
+    <string name="settings_video_live_scrub_title">Podgląd na żywo</string>
+    <string name="settings_video_live_scrub_desc">Aktualizuj klatkę wideo podczas przeciągania suwaka zamiast pokazywania podglądu miniatury</string>
 </resources>

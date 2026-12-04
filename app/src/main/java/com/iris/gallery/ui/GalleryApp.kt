@@ -558,6 +558,7 @@ internal fun GalleryApp(
                 loop = settings.loopVideo,
                 videoDoubleTapToZoom = settings.videoDoubleTapToZoom,
                 videoGestureControls = settings.videoGestureControls,
+                videoLiveScrub = settings.videoLiveScrub,
                 secureSharingMode = settings.secureSharingMode,
                 onSetSecureSharingMode = { settingsPreferences.setSecureSharingMode(it) },
                 dismissedSecureSharingTip = settings.dismissedSecureSharingTip,
