@@ -859,6 +859,35 @@ internal fun GalleryScaffold(
         setBatchSelection(ids, selected)
     }
     fun clearSelection() { selectedIds = emptySet() }
+    // The memories notification can arrive while the activity is already running (singleTask:
+    // onNewIntent, not a fresh composition). [initialMemories] then only sets the startup tab of a
+    // composition that already exists, so the user would be left wherever they were. Navigate to
+    // the memories section for every new intent that asks for it; the first one was already
+    // applied to the initial page and section above.
+    var handledMemoriesGeneration by remember { mutableStateOf(initialIntentGeneration) }
+    LaunchedEffect(initialIntentGeneration, initialMemories) {
+        if (!initialMemories || handledMemoriesGeneration == initialIntentGeneration) return@LaunchedEffect
+        handledMemoriesGeneration = initialIntentGeneration
+        activeOverlayScreen = null
+        editorImage = null
+        externalMedia = null
+        pendingExternalUri = null
+        selectedId = null
+        viewerImages = null
+        activeViewerSourceKey = null
+        initialShowRawVariant = false
+        clearSelection()
+        if (isFileSearching) {
+            isFileSearching = false
+            fileSearchQuery = ""
+        }
+        selectedLockedAlbum = null
+        librarySection = "memories"
+        val libraryIndex = visibleTabs.indexOf(GalleryTab.LIBRARY)
+        if (libraryIndex >= 0 && tabPagerState.currentPage != libraryIndex) {
+            tabPagerState.scrollToPage(libraryIndex)
+        }
+    }
     fun shareSelection() {
         val selected = activeMedia.filter { it.id in selectedIds }
         if (selected.isEmpty()) return
