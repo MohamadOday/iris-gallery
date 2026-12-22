@@ -26,9 +26,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -200,12 +197,15 @@ fun VideoPage(
         return Offset(clampedX, clampedY)
     }
 
-    LaunchedEffect(engine, active, autoPlay, loop) {
+    LaunchedEffect(engine, media.id, active, autoPlay, loop) {
         if (!active) {
             isFirstFrameRendered = false
             playing = false
             return@LaunchedEffect
         }
+        fun isCurrentMediaLoaded(): Boolean =
+            engine.player.currentMediaItem?.localConfiguration?.uri == media.uri
+
         engine.player.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         currentVolume = engine.player.volume.coerceIn(0f, 1f)
         isMuted = engine.player.volume == 0f
@@ -215,9 +215,36 @@ fun VideoPage(
                 currentVolume = volume.coerceIn(0f, 1f)
                 isMuted = volume == 0f
             }
-            override fun onRenderedFirstFrame() { isFirstFrameRendered = true }
+            override fun onRenderedFirstFrame() {
+                if (isCurrentMediaLoaded()) {
+                    isFirstFrameRendered = true
+                }
+            }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (isCurrentMediaLoaded() && videoSize.width > 0 && videoSize.height > 0) {
+                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                    if (ratio.isFinite() && ratio > 0f) {
+                        displayAspect = ratio
+                    }
+                    if (engine.player.playbackState == Player.STATE_READY) {
+                        isFirstFrameRendered = true
+                    }
+                }
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (isCurrentMediaLoaded() && playbackState == Player.STATE_READY && engine.player.videoSize.width > 0) {
+                    isFirstFrameRendered = true
+                }
+            }
         }
         engine.player.addListener(listener)
+        if (isCurrentMediaLoaded() && engine.player.playbackState == Player.STATE_READY && engine.player.videoSize.width > 0) {
+            val vs = engine.player.videoSize
+            val ratio = (vs.width.toFloat() * vs.pixelWidthHeightRatio) / vs.height.coerceAtLeast(1).toFloat()
+            if (ratio.isFinite() && ratio > 0f) displayAspect = ratio
+            isFirstFrameRendered = true
+        }
+        playing = engine.player.isPlaying
         if (autoPlay) engine.player.play()
         try {
             while (true) {
@@ -256,8 +283,9 @@ fun VideoPage(
             volumeHudVisible = false
         }
     }
-    LaunchedEffect(media.id) {
-        val fetched = withContext(Dispatchers.IO) {
+    LaunchedEffect(media.id, active) {
+        if (!active || (media.width > 0 && media.height > 0)) return@LaunchedEffect
+        val fetched = withContext(com.iris.gallery.ui.VideoThumbnailDispatcher) {
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(context, media.uri)
@@ -267,14 +295,15 @@ fun VideoPage(
                     ?.toIntOrNull()?.takeIf { it > 0 } ?: media.height
                 val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                     ?.toIntOrNull() ?: 0
-                val quarterTurn = ((rotation % 360) + 360) % 360 in setOf(90, 270)
+                val rot = ((rotation % 360) + 360) % 360
+                val quarterTurn = rot == 90 || rot == 270
                 val shownWidth = if (quarterTurn) encodedHeight else encodedWidth
                 val shownHeight = if (quarterTurn) encodedWidth else encodedHeight
                 shownWidth.toFloat() / shownHeight.coerceAtLeast(1)
             } catch (_: Exception) {
                 media.width.toFloat() / media.height.coerceAtLeast(1)
             } finally {
-                retriever.release()
+                runCatching { retriever.release() }
             }
         }.takeIf { it.isFinite() && it > 0f }
         if (fetched != null) displayAspect = fetched
@@ -283,13 +312,13 @@ fun VideoPage(
         if (scrubbing) {
             delay(90)
             val positionUs = (progress * duration()).toLong() * 1_000
-            preview = withContext(Dispatchers.IO) {
+            preview = withContext(com.iris.gallery.ui.VideoThumbnailDispatcher) {
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(context, media.uri)
                     if (Build.VERSION.SDK_INT >= 27) retriever.getScaledFrameAtTime(positionUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
                     else retriever.getFrameAtTime(positionUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                } catch (_: Exception) { null } finally { retriever.release() }
+                } catch (_: Exception) { null } finally { runCatching { retriever.release() } }
             }
         }
     }
@@ -314,13 +343,14 @@ fun VideoPage(
     Box(
         Modifier.fillMaxSize().background(Color.Black).onSizeChanged { size = it }
             .pointerInput(media.id, active, doubleTapToZoom, doubleTapZoomLevel, multiStageZoom) {
+                if (!active) return@pointerInput
                 detectTapGestures(
                     onTap = {
                         if (SystemClock.uptimeMillis() >= suppressTapUntil) onTap()
                     },
                     onDoubleTap = { position ->
-                        val leftBoundary = size.width * 0.35f
-                        val rightBoundary = size.width * 0.65f
+                        val leftBoundary = size.width * 0.28f
+                        val rightBoundary = size.width * 0.72f
                         when {
                             position.x < leftBoundary -> {
                                 feedbackOnLeft = true
@@ -385,8 +415,17 @@ fun VideoPage(
                                         onZoomChanged(true)
                                     }
                                 } else {
-                                    val nextPlaying = !engine.player.isPlaying
-                                    if (engine.player.isPlaying) engine.player.pause() else engine.player.play()
+                                    val shouldPause = engine.player.isPlaying ||
+                                        (engine.player.playWhenReady && engine.player.playbackState == Player.STATE_BUFFERING)
+                                    val nextPlaying = !shouldPause
+                                    if (shouldPause) {
+                                        engine.player.pause()
+                                    } else {
+                                        if (engine.player.playbackState == Player.STATE_ENDED) {
+                                            engine.player.seekTo(0L)
+                                        }
+                                        engine.player.play()
+                                    }
                                     lastPlayPauseFeedback = nextPlaying
                                     playPauseFeedbackEvent = nextPlaying to SystemClock.uptimeMillis()
                                 }
@@ -424,6 +463,7 @@ fun VideoPage(
             .pointerInput(media.id, gestureControls, active) {
                 if (!active) return@pointerInput
                 val touchSlop = viewConfiguration.touchSlop
+                val verticalSlop = maxOf(touchSlop * 1.25f, 36f)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startX = down.position.x
@@ -502,9 +542,9 @@ fun VideoPage(
                                 } else {
                                     val absX = kotlin.math.abs(totalDragX)
                                     val absY = kotlin.math.abs(totalDragY)
-                                    if (absX > 20f && absX > absY) {
+                                    if (absX > verticalSlop && absX > absY) {
                                         gestureType = -1
-                                    } else if (absY > 16f && absY > absX * 1.2f) {
+                                    } else if (absY > verticalSlop && absY > absX * 1.2f) {
                                         if (startX < w * 0.08f || startX > w * 0.92f) {
                                             gestureType = -2
                                         } else if (gestureControls && startX < w * 0.24f) {
@@ -535,7 +575,7 @@ fun VideoPage(
                                             if (totalDragY < -75f) {
                                                 gestureType = 3
                                                 onSwipeUp()
-                                            } else if (totalDragY > 15f) {
+                                            } else if (totalDragY > verticalSlop) {
                                                 gestureType = 4
                                             }
                                         }
@@ -584,7 +624,7 @@ fun VideoPage(
                                             gestureType = 3
                                             event.changes.forEach { it.consume() }
                                             onSwipeUp()
-                                        } else if (totalDragY > 15f && totalDragY > kotlin.math.abs(totalDragX) * 1.3f) {
+                                        } else if (totalDragY > verticalSlop && totalDragY > kotlin.math.abs(totalDragX) * 1.3f) {
                                             gestureType = 4
                                             event.changes.forEach { it.consume() }
                                             onDismissDrag(panChange.y)
@@ -616,6 +656,8 @@ fun VideoPage(
                     factory = { ctx ->
                         PlayerView(ctx).apply {
                             player = engine.player
+                            isClickable = false
+                            isFocusable = false
                             useController = false
                             controllerAutoShow = false
                             setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
@@ -657,15 +699,17 @@ fun VideoPage(
                 )
             }
             if (!active || !isFirstFrameRendered || isDismissing) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(media.uri)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().background(Color.Black)
-                )
+                val cachedThumb = remember(media.id) { com.iris.gallery.ui.ThumbnailCache.findForImage(media.id) }
+                if (cachedThumb != null && !cachedThumb.isRecycled) {
+                    androidx.compose.foundation.Image(
+                        bitmap = cachedThumb.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().background(Color.Black)
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize().background(Color.Black))
+                }
             }
         }
         AnimatedVisibility(

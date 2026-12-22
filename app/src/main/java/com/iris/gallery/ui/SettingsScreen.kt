@@ -2608,7 +2608,10 @@ fun SettingsScreen(
 
         if (showVaultBackup) {
             item {
-                EncryptedVaultBackupCard(controller = backupController)
+                EncryptedVaultBackupCard(
+                    settings = settings,
+                    controller = backupController,
+                )
             }
         }
 

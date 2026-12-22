@@ -86,7 +86,7 @@ jobs:
             VERIFY_OUTPUT=$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$SIGNED_APK")
             echo "$VERIFY_OUTPUT"
 
-            CERT_SHA256_RAW=$(echo "$VERIFY_OUTPUT" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print $2; exit}')
+            CERT_SHA256_RAW=$(echo "$VERIFY_OUTPUT" | awk -F': ' '/certificate SHA-256 digest:/ {print $NF; exit}' | tr -d '[:space:]')
             if [ -z "$CERT_SHA256_RAW" ]; then
               echo "::error::Failed to extract SHA-256 signing certificate digest from apksigner output."
               exit 1

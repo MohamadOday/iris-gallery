@@ -53,6 +53,9 @@ import kotlinx.coroutines.withContext
 private val ThumbnailDecodeDispatcher = Dispatchers.IO.limitedParallelism(4)
 
 @OptIn(ExperimentalCoroutinesApi::class)
+internal val VideoThumbnailDispatcher = Dispatchers.IO.limitedParallelism(2)
+
+@OptIn(ExperimentalCoroutinesApi::class)
 private val BadgeProbeDispatcher = Dispatchers.IO.limitedParallelism(2)
 
 object ThumbnailCache {
@@ -382,7 +385,8 @@ fun MediaThumbnail(
 
     if (!hasExactBitmap) {
         LaunchedEffect(cacheKey, image.uri, image.sizeBytes, image.dateModified) {
-            val loaded = withContext(ThumbnailDecodeDispatcher) { loadThumbnail(context, image, targetSizePx) }
+            val decodeDispatcher = if (image.isVideo) VideoThumbnailDispatcher else ThumbnailDecodeDispatcher
+            val loaded = withContext(decodeDispatcher) { loadThumbnail(context, image, targetSizePx) }
             if (loaded != null) {
                 bitmap = loaded
                 hasExactBitmap = true

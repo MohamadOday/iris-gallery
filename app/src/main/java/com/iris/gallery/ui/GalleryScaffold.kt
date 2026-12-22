@@ -746,7 +746,7 @@ internal fun GalleryScaffold(
     var selectionMenuExpanded by remember { mutableStateOf(false) }
     val photoGridState = androidx.compose.runtime.key(mediaFilter) { rememberLazyGridState() }
     val albumGridState = rememberLazyGridState()
-    val albumPhotoGridState = rememberLazyGridState()
+    val albumPhotoGridState = androidx.compose.runtime.key(selectedAlbumId) { rememberLazyGridState() }
     val favoriteGridState = rememberLazyGridState()
     val libraryGridState = rememberLazyGridState()
     val mediaTabLabel = stringResource(
@@ -1981,7 +1981,7 @@ internal fun GalleryScaffold(
               ) {
                 CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
                   if (selectedAlbum != null) {
-                    if (displayedAlbumPhotos.isNotEmpty()) PhotoGrid(
+                    if (displayedAlbumPhotos.isNotEmpty()) androidx.compose.runtime.key(selectedAlbumId) { PhotoGrid(
                       displayedAlbumPhotos, gridPadding, albumPhotoGridState, cellSize = activeGridCellSize, onCellSizeChange = activeOnCellSizeChange,
                       layoutMode = settings.photoGridLayout,
                       animateGifThumbnails = settings.animateGifThumbnails,
@@ -2005,7 +2005,7 @@ internal fun GalleryScaffold(
                       onSetDateSelection = if (onPick == null) ::setDateSelection else null,
                       onRegisterBoundsResolver = { boundsResolvers["album"] = it },
                       onRegisterScrollToMedia = { scrollToResolvers["album"] = it },
-                    ) { if (selectedIds.isNotEmpty()) toggleSelection(it.id) else if (onPick != null) onPick(it) else { activeViewerSourceKey = "album"; viewerImages = displayedAlbumPhotos; selectedId = it.id; viewerSessionId += 1 } }
+                    ) { if (selectedIds.isNotEmpty()) toggleSelection(it.id) else if (onPick != null) onPick(it) else { activeViewerSourceKey = "album"; viewerImages = displayedAlbumPhotos; selectedId = it.id; viewerSessionId += 1 } } }
                     else if (fileSearchQuery.isNotBlank()) EmptyState(stringResource(R.string.empty_search_files, fileSearchQuery), gridPadding)
                     else EmptyState(stringResource(R.string.empty_photos), gridPadding)
                   } else AlbumsGrid(

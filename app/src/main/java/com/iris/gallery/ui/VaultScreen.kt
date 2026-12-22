@@ -201,39 +201,42 @@ internal fun VaultContent(
         if (currentAlbumMedia.isEmpty() && searchQuery.isNotBlank()) {
             VaultEmptySearchState(query = searchQuery, padding = padding, onClearSearch = onClearSearch)
         } else {
-            PhotoGrid(
-                images = currentAlbumMedia,
-                padding = padding,
-                gridState = gridState,
-                cellSize = cellSize,
-                onCellSizeChange = onCellSizeChange,
-                layoutMode = settings.photoGridLayout,
-                animateGifThumbnails = settings.animateGifThumbnails,
-                showTimeline = showTimelineForSort,
-                timelineDateSource = settings.timelineDateSource,
-                timelineDateFormat = settings.timelineDateFormat,
-                customTimelineDateFormat = settings.customTimelineDateFormat,
-                useRelativeDates = settings.useRelativeDates,
-                showDayOfWeek = settings.showDayOfWeek,
-                abbreviateDayOfWeek = settings.abbreviateDayOfWeek,
-                smartYearHiding = settings.smartYearHiding,
-                cornerStyle = settings.cornerStyle,
-                gridSpacing = settings.gridSpacing,
-                showVideoDuration = settings.showVideoDurationBadge,
-                showFormatBadge = settings.showMediaFormatBadge,
-                selectedIds = selectedIds,
-                favorites = favorites,
-                onToggleSelection = onToggleSelection,
-                onSetSelection = onSetSelection,
-                onSetBatchSelection = onSetBatchSelection,
-                onSetDateSelection = onSetDateSelection,
-                onRegisterBoundsResolver = onRegisterBoundsResolver,
-                onRegisterScrollToMedia = onRegisterScrollToMedia,
-                onOpen = { media ->
-                    if (selectedIds.isNotEmpty()) onToggleSelection(media.id)
-                    else onOpenMedia(media, currentAlbumMedia)
-                },
-            )
+            androidx.compose.runtime.key(selectedLockedAlbum) {
+                val albumGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+                PhotoGrid(
+                    images = currentAlbumMedia,
+                    padding = padding,
+                    gridState = albumGridState,
+                    cellSize = cellSize,
+                    onCellSizeChange = onCellSizeChange,
+                    layoutMode = settings.photoGridLayout,
+                    animateGifThumbnails = settings.animateGifThumbnails,
+                    showTimeline = showTimelineForSort,
+                    timelineDateSource = settings.timelineDateSource,
+                    timelineDateFormat = settings.timelineDateFormat,
+                    customTimelineDateFormat = settings.customTimelineDateFormat,
+                    useRelativeDates = settings.useRelativeDates,
+                    showDayOfWeek = settings.showDayOfWeek,
+                    abbreviateDayOfWeek = settings.abbreviateDayOfWeek,
+                    smartYearHiding = settings.smartYearHiding,
+                    cornerStyle = settings.cornerStyle,
+                    gridSpacing = settings.gridSpacing,
+                    showVideoDuration = settings.showVideoDurationBadge,
+                    showFormatBadge = settings.showMediaFormatBadge,
+                    selectedIds = selectedIds,
+                    favorites = favorites,
+                    onToggleSelection = onToggleSelection,
+                    onSetSelection = onSetSelection,
+                    onSetBatchSelection = onSetBatchSelection,
+                    onSetDateSelection = onSetDateSelection,
+                    onRegisterBoundsResolver = onRegisterBoundsResolver,
+                    onRegisterScrollToMedia = onRegisterScrollToMedia,
+                    onOpen = { media ->
+                        if (selectedIds.isNotEmpty()) onToggleSelection(media.id)
+                        else onOpenMedia(media, currentAlbumMedia)
+                    },
+                )
+            }
         }
         return
     }
