@@ -734,6 +734,7 @@
     <string name="excluded_folders_desc">Zarządzaj folderami ukrytymi przed galerią</string>
     <string name="toast_folder_excluded">Folder został wykluczony z galerii</string>
     <string name="toast_folder_unexcluded">Folder został przywrócony do galerii</string>
+    <string name="toast_no_system_folder_picker">Systemowa aplikacja do wybierania plików jest niedostępna lub wyłączona</string>
     <string name="toast_share_failed">Nie udało się przygotować multimediów do udostępnienia</string>
     <string name="action_copy_image">Kopiuj obraz</string>
     <string name="toast_image_copied">Skopiowano obraz do schowka</string>
