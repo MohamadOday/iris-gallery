@@ -390,7 +390,13 @@ internal fun rememberBackupSettingsController(
                         pendingVaultExportPassword = password.toCharArray()
                         showVaultExportPasswordDialog = false
                         val stamp = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-                        exportVaultBackupLauncher.launch("iris-vault-backup-$stamp.irisvault")
+                        runCatching {
+                            exportVaultBackupLauncher.launch("iris-vault-backup-$stamp.irisvault")
+                        }.onFailure {
+                            pendingVaultExportPassword?.fill('\u0000')
+                            pendingVaultExportPassword = null
+                            Toast.makeText(context, R.string.toast_no_system_folder_picker, Toast.LENGTH_LONG).show()
+                        }
                     },
                 ) {
                     Text(stringResource(R.string.settings_vault_backup_export))
@@ -735,9 +741,18 @@ internal fun rememberBackupSettingsController(
     return BackupSettingsController(
         actions = actions,
         isBusy = { backupBusy },
-        launchExportJson = { exportBackupLauncher.launch(BackupManager.defaultBackupFileName()) },
-        launchImportJson = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-        launchPickFolder = { pickAutoBackupFolderLauncher.launch(null) },
+        launchExportJson = {
+            runCatching { exportBackupLauncher.launch(BackupManager.defaultBackupFileName()) }
+                .onFailure { Toast.makeText(context, R.string.toast_no_system_folder_picker, Toast.LENGTH_LONG).show() }
+        },
+        launchImportJson = {
+            runCatching { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
+                .onFailure { Toast.makeText(context, R.string.toast_no_system_folder_picker, Toast.LENGTH_LONG).show() }
+        },
+        launchPickFolder = {
+            runCatching { pickAutoBackupFolderLauncher.launch(null) }
+                .onFailure { Toast.makeText(context, R.string.toast_no_system_folder_picker, Toast.LENGTH_LONG).show() }
+        },
         runBackupNow = {
             backupBusy = true
             scope.launch {
@@ -778,7 +793,10 @@ internal fun rememberBackupSettingsController(
                 showVaultExportPasswordDialog = true
             }
         },
-        launchImportVault = { importVaultBackupLauncher.launch(arrayOf("*/*")) },
+        launchImportVault = {
+            runCatching { importVaultBackupLauncher.launch(arrayOf("*/*")) }
+                .onFailure { Toast.makeText(context, R.string.toast_no_system_folder_picker, Toast.LENGTH_LONG).show() }
+        },
     )
 }
 

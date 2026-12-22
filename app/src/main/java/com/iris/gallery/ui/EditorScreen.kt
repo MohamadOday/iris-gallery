@@ -271,7 +271,7 @@ private fun Modifier.fadingHorizontalEdges(
 fun EditorScreen(
     image: MediaImage,
     onClose: () -> Unit,
-    onSaved: (saved: Boolean, overwritten: Boolean) -> Unit
+    onSaved: (saved: Boolean, overwritten: Boolean, savedUri: android.net.Uri?) -> Unit
 ) {
     val context = LocalContext.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -304,7 +304,7 @@ fun EditorScreen(
                         false
                     }
                     saving = false
-                    onSaved(success, true)
+                    onSaved(success, true, if (success) image.uri else null)
                 }
             } else {
                 saving = false
@@ -1058,14 +1058,14 @@ fun EditorScreen(
 
                         if (bytes == null) {
                             saving = false
-                            onSaved(false, true)
+                            onSaved(false, true, null)
                             return@launch
                         }
 
                         try {
                             val success = performOverwriteWrite(context, image, bytes, format, tags)
                             saving = false
-                            onSaved(success, true)
+                            onSaved(success, true, if (success) image.uri else null)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: SecurityException) {
@@ -1086,14 +1086,14 @@ fun EditorScreen(
                                 )
                             } else {
                                 saving = false
-                                onSaved(false, true)
+                                onSaved(false, true, null)
                             }
                         } catch (e: Exception) {
                             saving = false
-                            onSaved(false, true)
+                            onSaved(false, true, null)
                         }
                     } else {
-                        val saved = runCatching {
+                        val savedUri = runCatching {
                             saveEditedCopy(
                                 context = context,
                                 image = image,
@@ -1114,9 +1114,9 @@ fun EditorScreen(
                                 targetMaxBytes = if (isCustomResized) targetMaxBytes else null,
                                 format = format
                             )
-                        }.isSuccess
+                        }.getOrNull()
                         saving = false
-                        onSaved(saved, false)
+                        onSaved(savedUri != null, false, savedUri)
                     }
                 }
             }

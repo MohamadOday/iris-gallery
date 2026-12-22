@@ -409,7 +409,7 @@ internal suspend fun saveEditedCopy(
     textOverlays: List<TextOverlay>,
     targetMaxBytes: Long? = null,
     format: ExportFormat = ExportFormat.JPEG
-) = withContext(Dispatchers.IO) {
+): Uri = withContext(Dispatchers.IO) {
     val bytes = renderEditedBitmapToBytes(
         context, image, rotation, flipH, flipV,
         straightenAngle, perspectiveH, perspectiveV,
@@ -420,6 +420,21 @@ internal suspend fun saveEditedCopy(
 
     val nowMs = System.currentTimeMillis()
     val nowSec = nowMs / 1000L
+    val preservedTakenMs = image.dateTaken.takeIf { it > 0L } ?: nowMs
+    val targetRelativePath = run {
+        val primaryPrefix = "/storage/emulated/0/"
+        val relDir = if (image.path.startsWith(primaryPrefix)) {
+            image.path.removePrefix(primaryPrefix).substringBeforeLast('/', "")
+        } else {
+            ""
+        }
+        val topSegment = relDir.substringBefore('/')
+        if (relDir.isNotBlank() && (topSegment.equals("DCIM", ignoreCase = true) || topSegment.equals("Pictures", ignoreCase = true))) {
+            relDir
+        } else {
+            "Pictures/Iris"
+        }
+    }
     val effectiveTitle = image.title.takeIf {
         it.isNotBlank() && it != image.name && it != image.name.substringBeforeLast('.')
     }
@@ -428,12 +443,12 @@ internal suspend fun saveEditedCopy(
         put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
         put(MediaStore.Images.Media.DATE_ADDED, nowSec)
         put(MediaStore.Images.Media.DATE_MODIFIED, nowSec)
-        put(MediaStore.Images.Media.DATE_TAKEN, nowMs)
+        put(MediaStore.Images.Media.DATE_TAKEN, preservedTakenMs)
         if (effectiveTitle != null) {
             put(MediaStore.Images.Media.TITLE, effectiveTitle)
         }
         if (Build.VERSION.SDK_INT >= 29) {
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Iris")
+            put(MediaStore.Images.Media.RELATIVE_PATH, targetRelativePath)
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
     }
@@ -448,7 +463,7 @@ internal suspend fun saveEditedCopy(
                 put(MediaStore.Images.Media.IS_PENDING, 0)
                 put(MediaStore.Images.Media.DATE_ADDED, nowSec)
                 put(MediaStore.Images.Media.DATE_MODIFIED, nowSec)
-                put(MediaStore.Images.Media.DATE_TAKEN, nowMs)
+                put(MediaStore.Images.Media.DATE_TAKEN, preservedTakenMs)
                 if (effectiveTitle != null) {
                     put(MediaStore.Images.Media.TITLE, effectiveTitle)
                 }
@@ -461,6 +476,7 @@ internal suspend fun saveEditedCopy(
                 LibraryPreferences(context).setCustomTitle(newId, effectiveTitle)
             }
         }
+        uri
     } catch (t: Throwable) {
         // A half-written copy must not stay behind as an invisible IS_PENDING row.
         runCatching { context.contentResolver.delete(uri, null, null) }

@@ -725,6 +725,29 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         com.iris.gallery.ui.ThumbnailCache.remove(image.id)
     }
 
+    fun ingestExternalUri(uri: Uri) {
+        viewModelScope.launch {
+            if (uri.authority == MediaStore.AUTHORITY) {
+                runCatching { applyIncrementalMediaChanges(listOf(uri)) }
+            }
+            checkForChanges()
+        }
+    }
+
+    suspend fun ingestAndLoadMediaByUri(uri: Uri): MediaImage? {
+        if (uri.authority == MediaStore.AUTHORITY) {
+            runCatching { applyIncrementalMediaChanges(listOf(uri)) }
+            val loaded = runCatching { repository.loadImageByUri(uri) }.getOrNull()
+            if (loaded != null) {
+                ThumbnailCache.remove(loaded.id)
+                mergeChangedMedia(setOf(loaded.id), listOf(loaded))
+                return loaded
+            }
+        }
+        checkForChanges()
+        return null
+    }
+
     private fun mergeChangedMedia(idSet: Set<Long>, changed: List<MediaImage>) {
         if (idSet.isEmpty() && changed.isEmpty()) return
         if (refreshJob?.isActive == true) {
@@ -1007,6 +1030,31 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 android.util.Log.w("GalleryViewModel", "background EXIF enrichment failed", e)
+            }
+        }
+    }
+
+    private var lastResumeRescanMs: Long = 0L
+
+    fun rescanRecentFilesOnResume() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastResumeRescanMs < 3_500L) return
+        if (backgroundRescanJob?.isActive == true || refreshJob?.isActive == true) return
+        lastResumeRescanMs = now
+        backgroundRescanJob = viewModelScope.launch {
+            runCatching {
+                repository.rescanStoragePrioritized(
+                    recentOnly = true,
+                    skipRecentPhase = false,
+                    forceReverifyExif = false,
+                    onBatchScanned = { uris -> applyIncrementalMediaChanges(uris) },
+                    onGhostsFound = { ghosts -> removeGhostPathsFromState(ghosts) },
+                )
+                val latestGen = withContext(Dispatchers.IO) { repository.getGenerationByVolume() }
+                if (latestGen != null) {
+                    lastGenerationByVolume = latestGen
+                    repository.saveGenerationByVolume(latestGen)
+                }
             }
         }
     }

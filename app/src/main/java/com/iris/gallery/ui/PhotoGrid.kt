@@ -124,7 +124,8 @@ private sealed interface MosaicEntry {
 }
 
 private fun effectiveAspectRatio(image: MediaImage): Float {
-    val quarterTurn = ((image.orientation % 360) + 360) % 360 in setOf(90, 270)
+    val rot = ((image.orientation % 360) + 360) % 360
+    val quarterTurn = rot == 90 || rot == 270
     val w = if (quarterTurn) image.height else image.width
     val h = if (quarterTurn) image.width else image.height
     if (w <= 0 || h <= 0) return 1f
@@ -229,7 +230,18 @@ private fun buildMosaicEntries(
                 }
                 var slack = photoAreaWidth - allocated
                 if (slack > 0) {
-                    val order = (0 until count).sortedByDescending { remainders[it] }
+                    val order = IntArray(count) { it }
+                    // Small insertion sort (typically count <= 8) to avoid boxed List/Comparator allocations.
+                    for (a in 1 until count) {
+                        val keySlot = order[a]
+                        val keyRem = remainders[keySlot]
+                        var b = a - 1
+                        while (b >= 0 && remainders[order[b]] < keyRem) {
+                            order[b + 1] = order[b]
+                            b--
+                        }
+                        order[b + 1] = keySlot
+                    }
                     var k = 0
                     while (slack > 0) {
                         widths[order[k % count]] += 1
@@ -237,7 +249,17 @@ private fun buildMosaicEntries(
                         k++
                     }
                 } else if (slack < 0) {
-                    val order = (0 until count).sortedBy { remainders[it] }
+                    val order = IntArray(count) { it }
+                    for (a in 1 until count) {
+                        val keySlot = order[a]
+                        val keyRem = remainders[keySlot]
+                        var b = a - 1
+                        while (b >= 0 && remainders[order[b]] > keyRem) {
+                            order[b + 1] = order[b]
+                            b--
+                        }
+                        order[b + 1] = keySlot
+                    }
                     var k = 0
                     while (slack < 0 && k < count * 4) {
                         val slot = order[k % count]
@@ -315,6 +337,7 @@ internal fun PhotoGrid(
     onSetDateSelection: ((List<Long>, Boolean) -> Unit)? = null,
     onInvalidMedia: ((MediaImage) -> Unit)? = null,
     onRegisterBoundsResolver: (((Long) -> Rect?) -> Unit)? = null,
+    onRegisterScrollToMedia: ((suspend (Long) -> Unit) -> Unit)? = null,
     onOpen: (MediaImage) -> Unit,
 ) {
     val currentLocale = rememberAppLocale()
@@ -404,7 +427,8 @@ internal fun PhotoGrid(
     val isMosaic = layoutMode == PhotoGridLayout.MOSAIC
     val mosaicListState: LazyListState = rememberLazyListState()
     val mosaicTargetRowHeightPx = remember(cellSize, density) {
-        with(density) { cellSize.roundToPx() }.coerceAtLeast(48)
+        val raw = with(density) { cellSize.roundToPx() }.coerceAtLeast(48)
+        ((raw + 2) / 4) * 4
     }
 
     val mosaicEntries = remember(isMosaic, groups, showTimeline, availableWidthPx, mosaicTargetRowHeightPx, spacingPx, headerHeight) {
@@ -484,7 +508,7 @@ internal fun PhotoGrid(
     val rowToItem = rowLayout.third.first
     val isRowHeader = rowLayout.third.second
 
-    val rowOffsets = remember(isMosaic, rowLayout, mosaicEntries, photoHeight, headerHeight, spacingPx, topPaddingPx) {
+    val rowMetrics = remember(isMosaic, rowLayout, mosaicEntries, photoHeight, headerHeight, spacingPx, topPaddingPx, bottomPaddingPx) {
         val offsets = IntArray(totalRows)
         var acc = topPaddingPx
         for (r in 0 until totalRows) {
@@ -496,22 +520,10 @@ internal fun PhotoGrid(
             }
             acc += h + spacingPx
         }
-        offsets
+        offsets to maxOf(acc + bottomPaddingPx, 1)
     }
-
-    val totalContentHeight = remember(isMosaic, rowLayout, mosaicEntries, photoHeight, headerHeight, spacingPx, topPaddingPx, bottomPaddingPx) {
-        var acc = topPaddingPx
-        for (r in 0 until totalRows) {
-            val h = if (isMosaic) {
-                mosaicEntries.getOrNull(r)?.heightPx ?: photoHeight
-            } else {
-                if (isRowHeader[r]) headerHeight else photoHeight
-            }
-            acc += h + spacingPx
-        }
-        acc += bottomPaddingPx
-        maxOf(acc, 1)
-    }
+    val rowOffsets = rowMetrics.first
+    val totalContentHeight = rowMetrics.second
 
     var scrubberDragging by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
@@ -685,6 +697,41 @@ internal fun PhotoGrid(
         onDispose {}
     }
 
+    val scrollToMedia: suspend (Long) -> Unit = remember(isMosaic, mosaicEntries, timelineItems, mosaicListState, gridState) {
+        { mediaId ->
+            if (isMosaic) {
+                val targetIndex = mosaicEntries.indexOfFirst { entry ->
+                    entry is MosaicEntry.PhotoRow && entry.tiles.any { tile ->
+                        tile.image.id == mediaId || tile.image.pairedRaw?.id == mediaId
+                    }
+                }
+                if (targetIndex >= 0) {
+                    val visible = mosaicListState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
+                    if (!visible) {
+                        mosaicListState.scrollToItem(targetIndex)
+                    }
+                }
+            } else {
+                val targetIndex = timelineItems.indexOfFirst { item ->
+                    item != null && (item.id == mediaId || item.pairedRaw?.id == mediaId)
+                }
+                if (targetIndex >= 0) {
+                    val visible = gridState.layoutInfo.visibleItemsInfo.any {
+                        it.index == targetIndex || it.key == mediaId
+                    }
+                    if (!visible) {
+                        gridState.scrollToItem(targetIndex)
+                    }
+                }
+            }
+        }
+    }
+    val currentRegisterScrollTo by rememberUpdatedState(onRegisterScrollToMedia)
+    DisposableEffect(scrollToMedia) {
+        currentRegisterScrollTo?.invoke(scrollToMedia)
+        onDispose {}
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -712,6 +759,10 @@ internal fun PhotoGrid(
             }
     ) {
         val targetThumbnailPx = remember(actualColumns) { getThumbnailTargetSizePx(actualColumns) }
+        val normalTileShape = remember(cornerStyle) { RoundedCornerShape(cornerStyle.dp.dp) }
+        val selectedTileShape = remember { RoundedCornerShape(14.dp) }
+        val checkBadgeShape = remember { RoundedCornerShape(50) }
+        val inSelectionMode = selectedIds.isNotEmpty()
 
         if (isMosaic) {
             LazyColumn(
@@ -856,7 +907,12 @@ internal fun PhotoGrid(
                 items(
                     items = mosaicEntries,
                     key = { it.key },
-                    contentType = { if (it is MosaicEntry.Header) "header" else "mosaic_row" }
+                    contentType = {
+                        when (it) {
+                            is MosaicEntry.Header -> "header"
+                            is MosaicEntry.PhotoRow -> "mosaic_row_${it.tiles.size}"
+                        }
+                    }
                 ) { entry ->
                     val animMod = if (scrubberDragging) Modifier else Modifier.animateItem(fadeInSpec = null)
                     when (entry) {
@@ -907,16 +963,26 @@ internal fun PhotoGrid(
                             ) {
                                 entry.tiles.forEach { tile ->
                                     val image = tile.image
-                                    val selected = image.id in selectedIds
+                                    val selected = inSelectionMode && image.id in selectedIds
                                     val tileWidthDp = with(density) { tile.widthPx.toDp() }
                                     val tileTargetPx = remember(tile.widthPx, entry.heightPx) {
-                                        bucketThumbnailSizePx(maxOf(tile.widthPx, entry.heightPx)).coerceAtLeast(384)
+                                        bucketThumbnailSizePx(maxOf(tile.widthPx, entry.heightPx)).coerceAtMost(512)
+                                    }
+                                    val thumbMod = if (selected) {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = 0.91f
+                                                scaleY = 0.91f
+                                            }
+                                    } else {
+                                        Modifier.fillMaxSize()
                                     }
                                     Box(
                                         Modifier
                                             .width(tileWidthDp)
                                             .fillMaxHeight()
-                                            .clip(RoundedCornerShape(if (selected) 14.dp else cornerStyle.dp.dp))
+                                            .clip(if (selected) selectedTileShape else normalTileShape)
                                             .combinedClickable(
                                                 onClick = {
                                                     if (suppressReleaseClickId == image.id) suppressReleaseClickId = null
@@ -927,13 +993,7 @@ internal fun PhotoGrid(
                                     ) {
                                         MediaThumbnail(
                                             image = image,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .graphicsLayer {
-                                                    val selectedScale = if (selected) .91f else 1f
-                                                    scaleX = selectedScale
-                                                    scaleY = selectedScale
-                                                },
+                                            modifier = thumbMod,
                                             targetSizePx = tileTargetPx,
                                             showVideoDuration = showVideoDuration,
                                             showFormatBadge = showFormatBadge,
@@ -942,20 +1002,22 @@ internal fun PhotoGrid(
                                             isScrubbing = scrubberDragging,
                                             onInvalidMedia = onInvalidMedia,
                                         )
-                                        androidx.compose.animation.AnimatedVisibility(
-                                            visible = selected,
-                                            enter = fadeIn(tween(120)) + scaleIn(tween(160)),
-                                            exit = fadeOut(tween(100)) + scaleOut(tween(120)),
-                                            modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.CheckCircle,
-                                                "Selected",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier
-                                                    .size(27.dp)
-                                                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(50))
-                                            )
+                                        if (inSelectionMode || selected) {
+                                            androidx.compose.animation.AnimatedVisibility(
+                                                visible = selected,
+                                                enter = fadeIn(tween(120)) + scaleIn(tween(160)),
+                                                exit = fadeOut(tween(100)) + scaleOut(tween(120)),
+                                                modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.CheckCircle,
+                                                    "Selected",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier
+                                                        .size(27.dp)
+                                                        .background(MaterialTheme.colorScheme.surface, checkBadgeShape)
+                                                )
+                                            }
                                         }
                                     }
                                 }

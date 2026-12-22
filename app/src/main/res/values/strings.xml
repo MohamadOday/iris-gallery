@@ -734,6 +734,7 @@
     <string name="excluded_folders_desc">Manage folders hidden from the gallery</string>
     <string name="toast_folder_excluded">Folder excluded from gallery</string>
     <string name="toast_folder_unexcluded">Folder restored to gallery</string>
+    <string name="toast_no_system_folder_picker">No system file picker app is available or enabled</string>
     <string name="toast_share_failed">Could not prepare media for sharing</string>
     <string name="action_copy_image">Copy image</string>
     <string name="toast_image_copied">Image copied to clipboard</string>

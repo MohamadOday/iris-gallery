@@ -3127,7 +3127,15 @@ fun ExcludedFoldersDialog(
                             .fillMaxWidth()
                             .clickable {
                                 showChooserDialog = false
-                                openDocumentTreeLauncher.launch(null)
+                                runCatching {
+                                    openDocumentTreeLauncher.launch(null)
+                                }.onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.toast_no_system_folder_picker,
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
                             }
                     ) {
                         Row(

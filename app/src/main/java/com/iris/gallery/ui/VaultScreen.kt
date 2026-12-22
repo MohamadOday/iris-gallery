@@ -123,6 +123,7 @@ internal fun VaultContent(
     onSetDateSelection: (List<Long>, Boolean) -> Unit,
     onRequestUnlock: () -> Unit,
     onRegisterBoundsResolver: (((Long) -> Rect?) -> Unit)? = null,
+    onRegisterScrollToMedia: ((suspend (Long) -> Unit) -> Unit)? = null,
     onOpenMedia: (MediaImage, List<MediaImage>) -> Unit,
 ) {
     if (!lockedAuthorized) {
@@ -227,6 +228,7 @@ internal fun VaultContent(
                 onSetBatchSelection = onSetBatchSelection,
                 onSetDateSelection = onSetDateSelection,
                 onRegisterBoundsResolver = onRegisterBoundsResolver,
+                onRegisterScrollToMedia = onRegisterScrollToMedia,
                 onOpen = { media ->
                     if (selectedIds.isNotEmpty()) onToggleSelection(media.id)
                     else onOpenMedia(media, currentAlbumMedia)
@@ -412,6 +414,7 @@ internal fun VaultContent(
                     onSetBatchSelection = onSetBatchSelection,
                     onSetDateSelection = onSetDateSelection,
                     onRegisterBoundsResolver = onRegisterBoundsResolver,
+                    onRegisterScrollToMedia = onRegisterScrollToMedia,
                     onOpen = { media ->
                         if (selectedIds.isNotEmpty()) onToggleSelection(media.id)
                         else onOpenMedia(media, allSortedMedia)

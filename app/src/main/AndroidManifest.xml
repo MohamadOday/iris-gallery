@@ -116,12 +116,32 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="com.android.camera.action.REVIEW" />
+                <action android:name="android.provider.MediaStore.ACTION_REVIEW" />
+                <action android:name="android.provider.MediaStore.ACTION_REVIEW_SECURE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:mimeType="image/*" />
                 <data android:mimeType="image/avif" />
                 <data android:mimeType="image/avif-sequence" />
                 <data android:mimeType="video/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.android.camera.action.REVIEW" />
+                <action android:name="android.provider.MediaStore.ACTION_REVIEW" />
+                <action android:name="android.provider.MediaStore.ACTION_REVIEW_SECURE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="com.android.camera.action.REVIEW" />
+                <action android:name="android.provider.MediaStore.ACTION_REVIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="vnd.android.cursor.dir/image" />
+                <data android:mimeType="vnd.android.cursor.dir/video" />
+                <data android:mimeType="vnd.android.cursor.item/image" />
+                <data android:mimeType="vnd.android.cursor.item/video" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

@@ -46,7 +46,14 @@ import com.iris.gallery.data.isRaw
 import com.iris.gallery.data.isSvg
 import com.iris.gallery.data.livpJpegCacheFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private val ThumbnailDecodeDispatcher = Dispatchers.IO.limitedParallelism(4)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private val BadgeProbeDispatcher = Dispatchers.IO.limitedParallelism(2)
 
 object ThumbnailCache {
     private val maxKilobytes = (Runtime.getRuntime().maxMemory() / 1024 / 4).toInt() // 25% heap
@@ -171,10 +178,10 @@ private fun loadThumbnail(context: Context, image: MediaImage, targetSizePx: Int
                 }
             }
         } else if (Build.VERSION.SDK_INT >= 29) {
-            // The system thumbnail cache is fine for dense grids, but it often
-            // hands back a 320px image. For one to four columns decode the file
-            // at the requested size instead, otherwise the grid looks soft.
-            if (targetSizePx >= 384) null
+            // System thumbnails are cached and vastly faster than spawning MediaMetadataRetriever
+            // for videos or decoding full photos on dense grids. For large image tiles (>= 384px),
+            // decode to the exact requested target size instead so tiles stay crisp.
+            if (!image.isVideo && targetSizePx >= 384) null
             else context.contentResolver.loadThumbnail(image.uri, size, null)
         } else {
             if (targetSizePx >= 384) {
@@ -249,13 +256,22 @@ private fun loadThumbnail(context: Context, image: MediaImage, targetSizePx: Int
                     }
                     ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        val maxDim = maxOf(info.size.width, info.size.height)
-                        var sample = 1
-                        while (maxDim / (sample * 2) >= targetSizePx) {
-                            sample *= 2
-                        }
-                        if (sample > 1) {
-                            decoder.setTargetSampleSize(sample)
+                        val srcW = info.size.width
+                        val srcH = info.size.height
+                        val maxDim = maxOf(srcW, srcH)
+                        val minDim = minOf(srcW, srcH)
+                        if (minDim > 0 && maxDim > targetSizePx) {
+                            // Scale to fill the shorter side for ContentScale.Crop while capping
+                            // extreme panoramas/long screenshots to 3x targetSizePx so they stay
+                            // sharp without spiking bitmap memory.
+                            val desiredScale = targetSizePx.toFloat() / minDim.toFloat()
+                            val maxDimCap = (targetSizePx * 3).toFloat() / maxDim.toFloat()
+                            val scale = minOf(desiredScale, maxDimCap, 1f)
+                            if (scale < 0.99f) {
+                                val dstW = (srcW * scale).toInt().coerceAtLeast(1)
+                                val dstH = (srcH * scale).toInt().coerceAtLeast(1)
+                                decoder.setTargetSize(dstW, dstH)
+                            }
                         }
                     }
                 } else {
@@ -299,16 +315,21 @@ private fun loadThumbnail(context: Context, image: MediaImage, targetSizePx: Int
     return finalBitmap
 }
 
-private fun checkIsUltraHdrFast(context: Context, image: MediaImage): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
-    if (image.isVideo || image.isRaw || image.isGif) return false
+private fun probeHdrAndDepthFast(
+    context: Context,
+    image: MediaImage,
+    checkHdr: Boolean,
+    checkDepth: Boolean,
+): Pair<Boolean, Boolean> {
+    if (!checkHdr && !checkDepth) return false to false
     return runCatching {
         val stream = if (image.path.isNotBlank() && java.io.File(image.path).canRead()) {
             runCatching { java.io.FileInputStream(image.path) }.getOrNull()
         } else null
         val finalStream = stream ?: context.contentResolver.openInputStream(image.uri)
         finalStream?.use { input ->
-            val buffer = ByteArray(131072)
+            // XMP metadata for Ultra HDR and Google Depth sits in the first 64 KB of the file.
+            val buffer = ByteArray(65536)
             var totalRead = 0
             while (totalRead < buffer.size) {
                 val read = input.read(buffer, totalRead, buffer.size - totalRead)
@@ -317,38 +338,21 @@ private fun checkIsUltraHdrFast(context: Context, image: MediaImage): Boolean {
             }
             if (totalRead > 0) {
                 val str = String(buffer, 0, totalRead, Charsets.ISO_8859_1)
-                str.contains("http://ns.adobe.com/hdr-gain-map/1.0/") ||
-                str.contains("hdrgm:") ||
-                str.contains("Item:Semantic=\"GainMap\"") ||
-                str.contains("21496-1") ||
-                (str.contains("Container:Directory") && str.contains("GainMap"))
-            } else false
-        } ?: false
-    }.getOrDefault(false)
-}
-
-private fun checkIsDepthPhotoFast(context: Context, image: MediaImage): Boolean {
-    if (image.isVideo || image.isRaw || image.isGif || image.isSvg) return false
-    return runCatching {
-        val stream = if (image.path.isNotBlank() && java.io.File(image.path).canRead()) {
-            runCatching { java.io.FileInputStream(image.path) }.getOrNull()
-        } else null
-        val finalStream = stream ?: context.contentResolver.openInputStream(image.uri)
-        finalStream?.use { input ->
-            val buffer = ByteArray(131072)
-            var totalRead = 0
-            while (totalRead < buffer.size) {
-                val read = input.read(buffer, totalRead, buffer.size - totalRead)
-                if (read <= 0) break
-                totalRead += read
-            }
-            if (totalRead > 0) {
-                val str = String(buffer, 0, totalRead, Charsets.ISO_8859_1)
-                str.contains("GDepth:") ||
-                str.contains("GCamera:SpecialTypeID=\"PORTRAIT_TYPE\"")
-            } else false
-        } ?: false
-    }.getOrDefault(false)
+                val hdr = if (checkHdr) {
+                    str.contains("http://ns.adobe.com/hdr-gain-map/1.0/") ||
+                        str.contains("hdrgm:") ||
+                        str.contains("Item:Semantic=\"GainMap\"") ||
+                        str.contains("21496-1") ||
+                        (str.contains("Container:Directory") && str.contains("GainMap"))
+                } else false
+                val depth = if (checkDepth) {
+                    str.contains("GDepth:") ||
+                        str.contains("GCamera:SpecialTypeID=\"PORTRAIT_TYPE\"")
+                } else false
+                hdr to depth
+            } else false to false
+        } ?: (false to false)
+    }.getOrDefault(false to false)
 }
 
 @Composable
@@ -365,37 +369,58 @@ fun MediaThumbnail(
 ) {
     val context = LocalContext.current
     val cacheKey = remember(image.id, targetSizePx) { (image.id shl 16) xor (targetSizePx.toLong() and 0xFFFFL) }
-    val cached = remember(cacheKey) { ThumbnailCache.get(cacheKey) }
-    var bitmap by remember(cacheKey) { mutableStateOf(cached) }
+    val exactCached = remember(cacheKey, image.sizeBytes, image.dateModified) { ThumbnailCache.get(cacheKey) }
+    val initialBitmap = remember(cacheKey, image.id, image.sizeBytes, image.dateModified) {
+        exactCached ?: ThumbnailCache.findForImage(image.id)
+    }
+    var bitmap by remember(cacheKey, image.sizeBytes, image.dateModified) { mutableStateOf(initialBitmap) }
+    var hasExactBitmap by remember(cacheKey, image.sizeBytes, image.dateModified) { mutableStateOf(exactCached != null) }
     val cachedHdr = remember(image.id) { ThumbnailCache.isHdr(image.id) ?: false }
     var isHdr by remember(image.id) { mutableStateOf(cachedHdr) }
     val cachedDepth = remember(image.id) { ThumbnailCache.isDepth(image.id) ?: false }
     var isDepth by remember(image.id) { mutableStateOf(cachedDepth) }
 
-    if (bitmap == null) {
+    if (!hasExactBitmap) {
         LaunchedEffect(cacheKey, image.uri, image.sizeBytes, image.dateModified) {
-            val loaded = withContext(Dispatchers.IO) { loadThumbnail(context, image, targetSizePx) }
+            val loaded = withContext(ThumbnailDecodeDispatcher) { loadThumbnail(context, image, targetSizePx) }
             if (loaded != null) {
                 bitmap = loaded
+                hasExactBitmap = true
             } else {
                 val isFreshItem = System.currentTimeMillis() - maxOf(image.dateModified, image.dateAdded) < 60_000L
                 val isGhost = if (isFreshItem) {
                     false
-                } else withContext(Dispatchers.IO) {
+                } else withContext(BadgeProbeDispatcher) {
                     val filePath = image.path
                     if (filePath.isNotBlank()) {
-                        val file = java.io.File(filePath)
-                        if (!file.exists()) {
-                            if (image.id > 0) {
-                                val canOpen = runCatching {
-                                    context.contentResolver.openAssetFileDescriptor(image.uri, "r")?.use { true } ?: false
-                                }.getOrDefault(false)
-                                !canOpen
+                        val volumeMounted = if (filePath.startsWith("/storage/") && !filePath.startsWith("/storage/emulated/")) {
+                            val volSegment = filePath.removePrefix("/storage/").substringBefore('/')
+                            val volRoot = java.io.File("/storage/$volSegment")
+                            if (!volRoot.exists() || !volRoot.isDirectory) {
+                                false
                             } else {
-                                true
+                                val st = runCatching { android.os.Environment.getExternalStorageState(volRoot) }.getOrNull()
+                                st == android.os.Environment.MEDIA_MOUNTED || st == android.os.Environment.MEDIA_MOUNTED_READ_ONLY
                             }
                         } else {
+                            true
+                        }
+                        if (!volumeMounted) {
                             false
+                        } else {
+                            val file = java.io.File(filePath)
+                            if (!file.exists()) {
+                                if (image.id > 0) {
+                                    val canOpen = runCatching {
+                                        context.contentResolver.openAssetFileDescriptor(image.uri, "r")?.use { true } ?: false
+                                    }.getOrDefault(false)
+                                    !canOpen
+                                } else {
+                                    true
+                                }
+                            } else {
+                                false
+                            }
                         }
                     } else if (image.id > 0) {
                         runCatching {
@@ -412,28 +437,28 @@ fun MediaThumbnail(
         }
     }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !image.isVideo && !image.isRaw && !image.isGif) {
-        val knownHdr = ThumbnailCache.isHdr(image.id)
-        if (knownHdr != null) {
-            if (isHdr != knownHdr) isHdr = knownHdr
-        } else {
-            LaunchedEffect(image.id) {
-                val detected = withContext(Dispatchers.IO) { checkIsUltraHdrFast(context, image) }
-                ThumbnailCache.setHdr(image.id, detected)
-                isHdr = detected
-            }
-        }
-    }
-
-    if (!image.isVideo && !image.isRaw && !image.isGif && !image.isSvg && !image.isMotionPhoto) {
-        val knownDepth = ThumbnailCache.isDepth(image.id)
-        if (knownDepth != null) {
-            if (isDepth != knownDepth) isDepth = knownDepth
-        } else {
-            LaunchedEffect(image.id) {
-                val detected = withContext(Dispatchers.IO) { checkIsDepthPhotoFast(context, image) }
-                ThumbnailCache.setDepth(image.id, detected)
-                isDepth = detected
+    if (showFormatBadge && !isScrubbing && !image.isVideo && !image.isRaw && !image.isGif) {
+        val wantHdr = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val wantDepth = !image.isSvg && !image.isMotionPhoto
+        val knownHdr = if (wantHdr) ThumbnailCache.isHdr(image.id) else false
+        val knownDepth = if (wantDepth) ThumbnailCache.isDepth(image.id) else false
+        if (knownHdr != null && isHdr != knownHdr) isHdr = knownHdr
+        if (knownDepth != null && isDepth != knownDepth) isDepth = knownDepth
+        val needHdrProbe = wantHdr && knownHdr == null
+        val needDepthProbe = wantDepth && knownDepth == null
+        if (needHdrProbe || needDepthProbe) {
+            LaunchedEffect(image.id, needHdrProbe, needDepthProbe) {
+                val (detectedHdr, detectedDepth) = withContext(BadgeProbeDispatcher) {
+                    probeHdrAndDepthFast(context, image, needHdrProbe, needDepthProbe)
+                }
+                if (needHdrProbe) {
+                    ThumbnailCache.setHdr(image.id, detectedHdr)
+                    isHdr = detectedHdr
+                }
+                if (needDepthProbe) {
+                    ThumbnailCache.setDepth(image.id, detectedDepth)
+                    isDepth = detectedDepth
+                }
             }
         }
     }

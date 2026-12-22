@@ -208,6 +208,11 @@ internal fun GalleryApp(
     viewModel: GalleryViewModel = viewModel(),
 ) {
     val context = LocalContext.current
+    val hostActivity = remember(context) {
+        generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull()
+    }
     val permissions = remember { requiredPermissions() }
     var permitted by remember {
         mutableStateOf(hasMediaPermission(context))
@@ -324,6 +329,7 @@ internal fun GalleryApp(
             } else if (event == Lifecycle.Event.ON_RESUME) {
                 if (permitted) {
                     viewModel.checkForChanges()
+                    viewModel.rescanRecentFilesOnResume()
                     if (currentShowHiddenItems) {
                         viewModel.refreshHiddenMedia()
                     }
@@ -537,17 +543,27 @@ internal fun GalleryApp(
 
     if (!permitted) {
         if (standaloneEditorMedia != null) {
-            EditorScreen(standaloneEditorMedia!!, onClose = { standaloneEditorMedia = null }, onSaved = { saved, overwritten ->
-                if (saved) standaloneEditorMedia = null
-                val msg = if (!saved) {
-                    context.getString(R.string.toast_edited_failed)
-                } else if (overwritten) {
-                    context.getString(R.string.toast_edited_overwritten)
-                } else {
-                    context.getString(R.string.toast_edited_saved)
+            EditorScreen(
+                standaloneEditorMedia!!,
+                onClose = {
+                    standaloneEditorMedia = null
+                    hostActivity?.finish()
+                },
+                onSaved = { saved, overwritten, _ ->
+                    val msg = if (!saved) {
+                        context.getString(R.string.toast_edited_failed)
+                    } else if (overwritten) {
+                        context.getString(R.string.toast_edited_overwritten)
+                    } else {
+                        context.getString(R.string.toast_edited_saved)
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    if (saved) {
+                        standaloneEditorMedia = null
+                        hostActivity?.finish()
+                    }
                 }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            })
+            )
         } else if (standaloneExternalMedia != null) {
             androidx.compose.runtime.key(standaloneExternalMedia!!.uri, initialIntentGeneration) {
             PhotoViewer(
@@ -596,7 +612,10 @@ internal fun GalleryApp(
                 onSetLastUsedVideoEditorId = { settingsPreferences.setLastUsedVideoEditorId(it) },
                 availableAlbums = emptyList(),
                 onToggleFavorite = { },
-                onClose = { standaloneExternalMedia = null },
+                onClose = {
+                    standaloneExternalMedia = null
+                    hostActivity?.finish()
+                },
                 onDelete = { items, _ ->
                     val deleted = items.any { item ->
                         runCatching { context.contentResolver.delete(item.uri, null, null) > 0 }
@@ -1449,6 +1468,8 @@ internal fun GalleryApp(
                         initialEditMode = initialEditMode,
                         initialOpenLatest = initialOpenLatest,
                         initialIntentGeneration = initialIntentGeneration,
+                        onSyncExternalUri = viewModel::ingestExternalUri,
+                        onIngestSavedMedia = viewModel::ingestAndLoadMediaByUri,
                         onEnterVault = { viewModel.recoverVaultOrphans() },
                         onInvalidMedia = { ghost ->
                             viewModel.markMediaDeleted(setOf(ghost.id), setOf(ghost.path))

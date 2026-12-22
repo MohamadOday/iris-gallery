@@ -1273,7 +1273,8 @@ fun resolveMediaUri(context: Context, uri: Uri): MediaImage {
         ?: physicalPath?.substringBeforeLast('/', "")?.substringAfterLast('/')?.ifBlank { null }
         ?: "External"
 
-    val uniqueId = -kotlin.math.abs(uri.hashCode().toLong().coerceAtLeast(1L))
+    val rawHash = uri.toString().hashCode().toLong()
+    val uniqueId = -(kotlin.math.abs(rawHash).coerceAtLeast(1L))
 
     return MediaImage(
         id = uniqueId,
@@ -1292,5 +1293,77 @@ fun resolveMediaUri(context: Context, uri: Uri): MediaImage {
         orientation = orientation,
         dateModified = physicalFile?.lastModified()?.takeIf { it > 0L } ?: dateTaken,
         dateAdded = dateTaken,
+    )
+}
+
+private val EXTERNAL_SIBLING_IMAGE_EXTS = setOf(
+    "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif", "svg"
+) + RAW_IMAGE_EXTENSIONS
+private val EXTERNAL_SIBLING_VIDEO_EXTS = setOf(
+    "mp4", "mkv", "mov", "webm", "3gp", "avi", "flv", "ts", "m4v", "wmv"
+)
+
+/**
+ * Loads sibling media files from the same directory as an externally opened file (e.g. a file
+ * inside a `.nomedia` or hidden directory not indexed in MediaStore) so the user can swipe
+ * through adjacent files in the viewer.
+ */
+fun loadSiblingMediaForExternalFile(current: MediaImage): List<MediaImage> {
+    val currentPath = current.path
+    if (currentPath.isBlank() || !currentPath.startsWith("/")) return listOf(current)
+    if (currentPath.contains("/cache/", ignoreCase = true)) return listOf(current)
+    val currentFile = File(currentPath)
+    val parent = currentFile.parentFile ?: return listOf(current)
+    if (!parent.exists() || !parent.isDirectory || !parent.canRead()) return listOf(current)
+    val children = runCatching { parent.listFiles() }.getOrNull() ?: return listOf(current)
+    if (children.size > 500) return listOf(current)
+    val currentAbs = currentFile.absolutePath
+    val items = ArrayList<MediaImage>(minOf(children.size, 64))
+    var matchedCurrent = false
+    for (child in children) {
+        if (!child.isFile || child.length() <= 0L) continue
+        val childAbs = child.absolutePath
+        if (childAbs == currentAbs) {
+            items.add(current)
+            matchedCurrent = true
+            continue
+        }
+        val ext = child.extension.lowercase(java.util.Locale.ROOT)
+        val isVid = ext in EXTERNAL_SIBLING_VIDEO_EXTS
+        val isImg = ext in EXTERNAL_SIBLING_IMAGE_EXTS
+        if (!isImg && !isVid) continue
+        val resolvedMime = android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(ext)
+            ?: if (isVid) "video/*" else "image/*"
+        val mod = child.lastModified().takeIf { it > 0L } ?: current.dateTaken
+        val rawHash = child.absolutePath.hashCode().toLong()
+        val synthId = -3_000_000_000_000L - (kotlin.math.abs(rawHash).coerceAtLeast(1L))
+        items.add(
+            MediaImage(
+                id = synthId,
+                uri = Uri.fromFile(child),
+                name = child.name,
+                dateTaken = mod,
+                width = 0,
+                height = 0,
+                path = child.absolutePath,
+                bucketId = -1L,
+                bucketName = parent.name.ifBlank { current.bucketName },
+                isVideo = isVid,
+                durationMs = 0L,
+                mimeType = resolvedMime,
+                sizeBytes = child.length(),
+                orientation = 0,
+                dateModified = mod,
+                dateAdded = mod,
+            )
+        )
+    }
+    if (!matchedCurrent) {
+        items.add(current)
+    }
+    return items.sortedWith(
+        compareByDescending<MediaImage> { it.dateModified }
+            .thenBy { it.name.lowercase(java.util.Locale.ROOT) }
     )
 }
