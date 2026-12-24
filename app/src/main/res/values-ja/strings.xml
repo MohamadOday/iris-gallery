@@ -502,4 +502,6 @@
     <string name="search_files_placeholder">写真、動画、フォーマットを検索…</string>
     <string name="empty_search_files">"%1$s" に一致するファイルはありません</string>
     <string name="action_search">検索</string>
+    <string name="settings_video_live_scrub_title">シーク中のリアルタイムプレビュー</string>
+    <string name="settings_video_live_scrub_desc">シークバーのドラッグ中にサムネイルプレビューの代わりに動画フレームを更新する</string>
 </resources>

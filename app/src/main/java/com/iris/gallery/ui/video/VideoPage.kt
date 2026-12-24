@@ -78,6 +78,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlin.math.roundToInt
 import androidx.compose.ui.AbsoluteAlignment
@@ -93,14 +94,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import com.iris.gallery.ui.bottomSystemGestureDeadzonePx
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.iris.gallery.data.MediaImage
@@ -126,6 +131,7 @@ fun VideoPage(
     doubleTapZoomLevel: Float = 2.5f,
     multiStageZoom: Boolean = true,
     gestureControls: Boolean = true,
+    liveScrub: Boolean = true,
     onTap: () -> Unit,
     onSwipeUp: () -> Unit = {},
     onSwipeDown: () -> Unit = {},
@@ -160,6 +166,14 @@ fun VideoPage(
     var lastPlayPauseFeedback by remember { mutableStateOf<Boolean?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
     var scrubbing by remember { mutableStateOf(false) }
+    var wasPlayingBeforeScrub by remember { mutableStateOf(false) }
+    var scrubFirstSeekDone by remember { mutableStateOf(false) }
+    var lastScrubSeekMs by remember { mutableLongStateOf(0L) }
+    val pageActive by rememberUpdatedState(active)
+    val scrubSeekTo: (Long) -> Unit = { targetMs ->
+        (engine.player as? ExoPlayer)?.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+        engine.player.seekTo(targetMs)
+    }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     var scale by remember(media.id) { mutableFloatStateOf(1f) }
     var offset by remember(media.id) { mutableStateOf(Offset.Zero) }
@@ -177,6 +191,17 @@ fun VideoPage(
     }
 
     fun duration() = engine.player.duration.takeIf { it > 0 } ?: media.durationMs
+    val finishScrub: () -> Unit = {
+        if (scrubbing) {
+            // Final seek stays on CLOSEST_SYNC so the frame the user stopped at does not
+            // jump on release; EXACT is restored right after for all non-scrub seeks.
+            engine.player.seekTo((progress * duration()).toLong())
+            (engine.player as? ExoPlayer)?.setSeekParameters(SeekParameters.EXACT)
+            if (wasPlayingBeforeScrub && pageActive) engine.player.play()
+            wasPlayingBeforeScrub = false
+            scrubbing = false
+        }
+    }
     fun clamp(candidate: Offset, zoom: Float): Offset {
         if (zoom <= 1f || size.width <= 0 || size.height <= 0 || candidate.x.isNaN() || candidate.y.isNaN()) return Offset.Zero
         val containerAspect = size.width.toFloat() / size.height.coerceAtLeast(1)
@@ -261,6 +286,10 @@ fun VideoPage(
             if (active) {
                 playing = false
                 engine.player.pause()
+                if (!liveScrub) {
+                    scrubbing = false
+                    preview = null
+                }
                 activity?.let { act ->
                     val lp = act.window.attributes
                     if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
@@ -308,8 +337,8 @@ fun VideoPage(
         }.takeIf { it.isFinite() && it > 0f }
         if (fetched != null) displayAspect = fetched
     }
-    LaunchedEffect(scrubbing, progress) {
-        if (scrubbing) {
+    LaunchedEffect(scrubbing, progress, liveScrub) {
+        if (scrubbing && !liveScrub) {
             delay(90)
             val positionUs = (progress * duration()).toLong() * 1_000
             preview = withContext(com.iris.gallery.ui.VideoThumbnailDispatcher) {
@@ -844,9 +873,67 @@ fun VideoPage(
                 Text(formatTime((progress * duration()).toLong()), color = Color.White)
                 Text(formatTime(duration()), color = Color.White)
             }
-            Slider(value = progress.coerceIn(0f, 1f), onValueChange = { scrubbing = true; progress = it }, onValueChangeFinished = {
-                engine.player.seekTo((progress * duration()).toLong()); scrubbing = false; preview = null
-            })
+            val sliderLayoutDirection = LocalLayoutDirection.current
+            Slider(
+                value = progress.coerceIn(0f, 1f),
+                modifier = Modifier.pointerInput(liveScrub, media.id) {
+                    if (!liveScrub) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (!scrubbing) {
+                            wasPlayingBeforeScrub = engine.player.playWhenReady
+                            if (wasPlayingBeforeScrub) engine.player.pause()
+                        }
+                        scrubbing = true
+                        scrubFirstSeekDone = false
+                        val thumbPx = 4.dp.toPx()
+                        val trackW = this.size.width.toFloat()
+                        if (trackW > thumbPx) {
+                            var fraction = (down.position.x - thumbPx / 2f) / (trackW - thumbPx)
+                            if (sliderLayoutDirection == LayoutDirection.Rtl) fraction = 1f - fraction
+                            progress = fraction.coerceIn(0f, 1f)
+                            scrubSeekTo((progress * duration()).toLong())
+                        }
+                        try {
+                            do {
+                                val event = awaitPointerEvent()
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            runCatching { finishScrub() }
+                        }
+                    }
+                },
+                onValueChange = {
+                    if (!scrubbing && liveScrub) {
+                        wasPlayingBeforeScrub = engine.player.playWhenReady
+                        if (wasPlayingBeforeScrub) engine.player.pause()
+                        scrubFirstSeekDone = false
+                    }
+                    scrubbing = true
+                    progress = it
+                    if (liveScrub) {
+                        if (!scrubFirstSeekDone) {
+                            scrubFirstSeekDone = true
+                            scrubSeekTo((it * duration()).toLong())
+                        } else {
+                            val now = SystemClock.uptimeMillis()
+                            if (now - lastScrubSeekMs >= 90L) {
+                                lastScrubSeekMs = now
+                                scrubSeekTo((it * duration()).toLong())
+                            }
+                        }
+                    }
+                },
+                onValueChangeFinished = {
+                    if (liveScrub) {
+                        runCatching { finishScrub() }
+                    } else {
+                        engine.player.seekTo((progress * duration()).toLong())
+                        scrubbing = false
+                    }
+                    preview = null
+                },
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = {
                     val next = engine.toggleMute()

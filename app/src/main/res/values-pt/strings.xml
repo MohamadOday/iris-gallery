@@ -502,4 +502,6 @@
     <string name="search_files_placeholder">Pesquisar fotos, vídeos, formatos…</string>
     <string name="empty_search_files">Nenhum arquivo correspondente a "%1$s"</string>
     <string name="action_search">Pesquisar</string>
+    <string name="settings_video_live_scrub_title">Pré-visualização em direto</string>
+    <string name="settings_video_live_scrub_desc">Atualizar o fotograma do vídeo ao arrastar o controlo deslizante em vez de mostrar uma pré-visualização em miniatura</string>
 </resources>

@@ -427,6 +427,8 @@
     <string name="settings_video_double_tap_zoom_desc">Dwukrotne dotknięcie środka przybliża wideo zamiast odtwarzać lub wstrzymywać</string>
     <string name="settings_video_gesture_controls_title">Sterowanie gestami</string>
     <string name="settings_video_gesture_controls_desc">Przesuń palcem w górę lub w dół po lewej i prawej stronie ekranu, aby dostosować jasność i głośność</string>
+    <string name="settings_video_live_scrub_title">Podgląd na żywo</string>
+    <string name="settings_video_live_scrub_desc">Aktualizuj klatkę wideo podczas przeciągania suwaka zamiast pokazywania podglądu miniatury</string>
     <string name="settings_show_user_comments_title">Pokazuj nakładkę z komentarzami</string>
     <string name="settings_show_user_comments_desc">Wyświetlaj wbudowane komentarze użytkownika i notatki bezpośrednio na zdjęciach w przeglądarce</string>
     <string name="settings_show_filmstrip_title">Pasek kliszy z miniaturkami</string>

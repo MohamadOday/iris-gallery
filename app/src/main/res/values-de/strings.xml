@@ -506,4 +506,6 @@
     <string name="search_videos_placeholder">Videos suchen…</string>
     <string name="empty_search_files">Keine Dateien gefunden für "%1$s"</string>
     <string name="action_search">Suchen</string>
+    <string name="settings_video_live_scrub_title">Vorschau beim Spulen</string>
+    <string name="settings_video_live_scrub_desc">Videobild beim Ziehen des Schiebereglers aktualisieren statt eine Miniaturvorschau anzuzeigen</string>
 </resources>

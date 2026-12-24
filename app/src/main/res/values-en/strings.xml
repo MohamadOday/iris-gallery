@@ -1069,4 +1069,6 @@
     <string name="toast_vault_backup_imported_with_skipped">Restored %1$d Vault items (%2$d duplicates skipped)</string>
     <string name="toast_vault_backup_all_duplicates">All %1$d Vault items are already in your Vault</string>
     <string name="toast_vault_backup_import_failed">Could not restore Vault backup</string>
+    <string name="settings_video_live_scrub_title">Live preview</string>
+    <string name="settings_video_live_scrub_desc">Update the video frame while dragging the seek bar instead of showing a thumbnail preview</string>
 </resources>
