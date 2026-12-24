@@ -202,6 +202,8 @@ object BackupManager {
         put("showMediaFormatBadge", s.showMediaFormatBadge)
         put("showAlbumCount", s.showAlbumCount)
         put("showAlbumLabels", s.showAlbumLabels)
+        put("showFileNames", s.showFileNames)
+        put("showFastScrollbar", s.showFastScrollbar)
         put("autoPlayVideo", s.autoPlayVideo)
         put("loopVideo", s.loopVideo)
         put("videoDoubleTapToZoom", s.videoDoubleTapToZoom)
@@ -329,6 +331,8 @@ object BackupManager {
             showMediaFormatBadge = obj.optBoolean("showMediaFormatBadge", defaults.showMediaFormatBadge),
             showAlbumCount = obj.optBoolean("showAlbumCount", defaults.showAlbumCount),
             showAlbumLabels = obj.optBoolean("showAlbumLabels", defaults.showAlbumLabels),
+            showFileNames = obj.optBoolean("showFileNames", defaults.showFileNames),
+            showFastScrollbar = obj.optBoolean("showFastScrollbar", defaults.showFastScrollbar),
             autoPlayVideo = obj.optBoolean("autoPlayVideo", defaults.autoPlayVideo),
             loopVideo = obj.optBoolean("loopVideo", defaults.loopVideo),
             videoDoubleTapToZoom = obj.optBoolean("videoDoubleTapToZoom", defaults.videoDoubleTapToZoom),

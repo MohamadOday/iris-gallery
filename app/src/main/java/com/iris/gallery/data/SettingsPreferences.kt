@@ -180,6 +180,8 @@ data class SettingsState(
     val showMediaFormatBadge: Boolean = true,
     val showAlbumCount: Boolean = true,
     val showAlbumLabels: Boolean = true,
+    val showFileNames: Boolean = false,
+    val showFastScrollbar: Boolean = true,
     val autoPlayVideo: Boolean = true,
     val loopVideo: Boolean = true,
     val videoDoubleTapToZoom: Boolean = false,
@@ -299,6 +301,8 @@ class SettingsPreferences(context: Context) {
     fun setShowMediaFormatBadge(show: Boolean) = update { copy(showMediaFormatBadge = show) }
     fun setShowAlbumCount(show: Boolean) = update { copy(showAlbumCount = show) }
     fun setShowAlbumLabels(show: Boolean) = update { copy(showAlbumLabels = show) }
+    fun setShowFileNames(show: Boolean) = update { copy(showFileNames = show) }
+    fun setShowFastScrollbar(show: Boolean) = update { copy(showFastScrollbar = show) }
     fun setAutoPlayVideo(autoPlay: Boolean) = update { copy(autoPlayVideo = autoPlay) }
     fun setLoopVideo(loop: Boolean) = update { copy(loopVideo = loop) }
     fun setVideoDoubleTapToZoom(enabled: Boolean) = update { copy(videoDoubleTapToZoom = enabled) }
@@ -353,8 +357,14 @@ class SettingsPreferences(context: Context) {
     fun setVaultHideFromStorage(enabled: Boolean) = update { copy(vaultHideFromStorage = enabled) }
     fun setAppLockEnabled(enabled: Boolean) = update { copy(appLockEnabled = enabled) }
     fun setAppLockBiometricsEnabled(enabled: Boolean) = update { copy(appLockBiometricsEnabled = enabled) }
-    fun setConfirmDelete(enabled: Boolean) = update { copy(confirmDelete = enabled) }
-    fun setDeleteMode(mode: DeleteMode) = update { copy(deleteMode = mode) }
+    fun setConfirmDelete(enabled: Boolean) {
+        DeleteSessionState.reset()
+        update { copy(confirmDelete = enabled) }
+    }
+    fun setDeleteMode(mode: DeleteMode) {
+        DeleteSessionState.reset()
+        update { copy(deleteMode = mode) }
+    }
     fun setUseSystemTrash(enabled: Boolean) = update { copy(useSystemTrash = enabled) }
     fun setVideoMuted(muted: Boolean) = update { copy(videoMuted = muted) }
     fun setPreferredEditor(editor: PreferredEditor) = update {
@@ -632,6 +642,8 @@ class SettingsPreferences(context: Context) {
             showMediaFormatBadge = prefs.getBoolean("show_media_format_badge", true),
             showAlbumCount = prefs.getBoolean("show_album_count", true),
             showAlbumLabels = prefs.getBoolean("show_album_labels", true),
+            showFileNames = prefs.getBoolean("show_file_names", false),
+            showFastScrollbar = prefs.getBoolean("show_fast_scrollbar", true),
             autoPlayVideo = prefs.getBoolean("auto_play_video", true),
             loopVideo = prefs.getBoolean("loop_video", true),
             videoDoubleTapToZoom = prefs.getBoolean("video_double_tap_to_zoom", false),
@@ -740,6 +752,8 @@ class SettingsPreferences(context: Context) {
             .putBoolean("show_media_format_badge", state.showMediaFormatBadge)
             .putBoolean("show_album_count", state.showAlbumCount)
             .putBoolean("show_album_labels", state.showAlbumLabels)
+            .putBoolean("show_file_names", state.showFileNames)
+            .putBoolean("show_fast_scrollbar", state.showFastScrollbar)
             .putBoolean("auto_play_video", state.autoPlayVideo)
             .putBoolean("loop_video", state.loopVideo)
             .putBoolean("video_double_tap_to_zoom", state.videoDoubleTapToZoom)

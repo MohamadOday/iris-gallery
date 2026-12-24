@@ -6,8 +6,10 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import androidx.compose.runtime.Immutable
 import java.io.File
 
+@Immutable
 data class MediaImage(
     val id: Long,
     val uri: Uri,

@@ -229,6 +229,21 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         refresh()
     }
 
+    /**
+     * Attempts silent deletion of external MediaStore items (when MANAGE_MEDIA or All Files Access
+     * is granted) and returns any items that could not be deleted so the caller can fall back to
+     * Android's system delete prompt.
+     */
+    suspend fun deleteExternalItemsSilently(mediaList: List<MediaImage>): List<MediaImage> = withContext(Dispatchers.IO) {
+        val failed = mutableListOf<MediaImage>()
+        for (item in mediaList) {
+            if (!trashRepository.deleteFromStorage(item)) {
+                failed.add(item)
+            }
+        }
+        failed
+    }
+
     suspend fun emptyTrash() {
         trashRepository.emptyTrash()
         refresh()
@@ -755,7 +770,28 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
         val changedPaths = changed.mapNotNullTo(HashSet(changed.size)) { it.path.takeIf(String::isNotBlank) }
         var merged: List<MediaImage> = emptyList()
+        val staleThumbIds = HashSet<Long>()
         _uiState.update { state ->
+            val existingById = state.images.associateBy { it.id }
+            for (item in changed) {
+                val prev = existingById[item.id]
+                if (prev != null && (
+                        prev.dateModified != item.dateModified ||
+                        prev.sizeBytes != item.sizeBytes ||
+                        prev.width != item.width ||
+                        prev.height != item.height ||
+                        prev.orientation != item.orientation ||
+                        prev.path != item.path
+                    )
+                ) {
+                    staleThumbIds.add(item.id)
+                }
+            }
+            for (removedId in idSet) {
+                if (changed.none { it.id == removedId }) {
+                    staleThumbIds.add(removedId)
+                }
+            }
             merged = (state.images.filterNot { it.id in idSet || (it.path.isNotBlank() && it.path in changedPaths) } + changed)
                 .distinctBy { it.id }
                 .distinctBy { it.path.ifBlank { it.id.toString() } }
@@ -767,6 +803,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 )
             state.copy(images = merged)
         }
+        staleThumbIds.forEach { ThumbnailCache.remove(it) }
         if (merged.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) { repository.persistSnapshot(merged) }
         }

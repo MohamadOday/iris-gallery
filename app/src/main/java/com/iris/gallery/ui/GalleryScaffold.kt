@@ -187,6 +187,8 @@ import com.iris.gallery.ui.EditorScreen
 import com.iris.gallery.data.SettingsPreferences
 import com.iris.gallery.data.SettingsState
 import com.iris.gallery.data.DeleteMode
+import com.iris.gallery.data.DeleteSessionState
+import com.iris.gallery.data.StorageAccess
 import com.iris.gallery.data.StartupTab
 import com.iris.gallery.data.ThemeMode
 import com.iris.gallery.ui.SettingsScreen
@@ -687,6 +689,56 @@ internal fun GalleryScaffold(
             }
         }
     }
+    LaunchedEffect(images, trashed, lockedMedia) {
+        val currentViewerList = viewerImages
+        if (currentViewerList != null && currentViewerList.isNotEmpty()) {
+            val lookup = HashMap<Long, MediaImage>(images.size + trashed.size + lockedMedia.size)
+            for (item in images) {
+                lookup[item.id] = item
+                item.pairedRaw?.let { lookup.putIfAbsent(it.id, it) }
+            }
+            for (item in trashed) lookup.putIfAbsent(item.id, item)
+            for (item in lockedMedia) lookup.putIfAbsent(item.id, item)
+            var changed = false
+            val updatedList = currentViewerList.map { existing ->
+                val fresh = lookup[existing.id]
+                if (fresh != null && fresh != existing) {
+                    changed = true
+                    fresh
+                } else {
+                    existing
+                }
+            }
+            if (changed) {
+                viewerImages = updatedList
+            }
+        }
+        val currentExt = externalMedia
+        if (currentExt != null) {
+            val freshExt = images.firstOrNull {
+                it.id == currentExt.id || (currentExt.path.isNotBlank() && it.path == currentExt.path)
+            }
+            if (freshExt != null && freshExt != currentExt) {
+                externalMedia = freshExt
+            }
+        }
+        if (externalMediaList.isNotEmpty()) {
+            val byId = images.associateBy { it.id }
+            var extListChanged = false
+            val updatedExtList = externalMediaList.map { existing ->
+                val fresh = byId[existing.id]
+                if (fresh != null && fresh != existing) {
+                    extListChanged = true
+                    fresh
+                } else {
+                    existing
+                }
+            }
+            if (extListChanged) {
+                externalMediaList = updatedExtList
+            }
+        }
+    }
     LaunchedEffect(images, pendingExternalUri, pendingOpenLatest) {
         if (pendingOpenLatest && images.isNotEmpty()) {
             pendingOpenLatest = false
@@ -1106,13 +1158,22 @@ internal fun GalleryScaffold(
             "delete" -> {
                 val selected = activeMedia.filter { it.id in selectedIds }.expandPairedRaw()
                 if (selected.isNotEmpty()) {
+                    val canManageMediaNow = StorageAccess.canManageMedia(context)
+                    val wantsConfirm = settings.deleteMode == DeleteMode.ALWAYS_ASK || settings.confirmDelete || canManageMediaNow
                     if (isTrashSelection || isVaultActive) {
                         pendingDeleteItems = selected
-                    } else if (settings.deleteMode == DeleteMode.ALWAYS_ASK || settings.confirmDelete) {
+                    } else if (wantsConfirm && !DeleteSessionState.skipDeleteConfirm) {
                         pendingDeleteItems = selected
                     } else if (settings.deleteMode == DeleteMode.PERMANENT) {
                         clearSelection()
                         handleDeletePermanently(selected)
+                    } else if (settings.deleteMode == DeleteMode.ALWAYS_ASK) {
+                        clearSelection()
+                        if (DeleteSessionState.sessionPermanentChoice == true) {
+                            handleDeletePermanently(selected)
+                        } else {
+                            handleTrash(selected)
+                        }
                     } else {
                         clearSelection()
                         handleTrash(selected)
@@ -1942,6 +2003,8 @@ internal fun GalleryScaffold(
                     gridSpacing = settings.gridSpacing,
                     showVideoDuration = settings.showVideoDurationBadge,
                     showFormatBadge = settings.showMediaFormatBadge,
+                    showFileNames = settings.showFileNames,
+                    showFastScrollbar = settings.showFastScrollbar,
                     selectedIds = selectedIds,
                     favorites = favorites,
                     onToggleSelection = if (onPick == null) ::toggleSelection else null,
@@ -1997,6 +2060,8 @@ internal fun GalleryScaffold(
                       gridSpacing = settings.gridSpacing,
                       showVideoDuration = settings.showVideoDurationBadge,
                       showFormatBadge = settings.showMediaFormatBadge,
+                      showFileNames = settings.showFileNames,
+                      showFastScrollbar = settings.showFastScrollbar,
                       selectedIds = selectedIds,
                       favorites = favorites,
                       onToggleSelection = if (onPick == null) ::toggleSelection else null,
@@ -2082,6 +2147,8 @@ internal fun GalleryScaffold(
                             gridSpacing = settings.gridSpacing,
                             showVideoDuration = settings.showVideoDurationBadge,
                             showFormatBadge = settings.showMediaFormatBadge,
+                            showFileNames = settings.showFileNames,
+                            showFastScrollbar = settings.showFastScrollbar,
                             selectedIds = selectedIds,
                             favorites = favorites,
                             showFavoriteBadge = false,
@@ -2203,6 +2270,8 @@ internal fun GalleryScaffold(
                                     gridSpacing = settings.gridSpacing,
                                     showVideoDuration = settings.showVideoDurationBadge,
                                     showFormatBadge = settings.showMediaFormatBadge,
+                                    showFileNames = settings.showFileNames,
+                                    showFastScrollbar = settings.showFastScrollbar,
                                     selectedIds = selectedIds,
                                     favorites = favorites,
                                     onToggleSelection = ::toggleSelection,
@@ -2307,6 +2376,8 @@ internal fun GalleryScaffold(
                                             gridSpacing = settings.gridSpacing,
                                             showVideoDuration = settings.showVideoDurationBadge,
                                             showFormatBadge = settings.showMediaFormatBadge,
+                                            showFileNames = settings.showFileNames,
+                                            showFastScrollbar = settings.showFastScrollbar,
                                             selectedIds = selectedIds,
                                             favorites = favorites,
                                             onToggleSelection = if (onPick == null) ::toggleSelection else null,
@@ -2333,6 +2404,8 @@ internal fun GalleryScaffold(
                                 gridSpacing = settings.gridSpacing,
                                 showVideoDuration = settings.showVideoDurationBadge,
                                 showFormatBadge = settings.showMediaFormatBadge,
+                                showFileNames = settings.showFileNames,
+                                showFastScrollbar = settings.showFastScrollbar,
                                 favorites = favorites,
                             ) { editorImage = it }
                         }
@@ -2397,6 +2470,8 @@ internal fun GalleryScaffold(
                     gridSpacing = settings.gridSpacing,
                     showVideoDuration = settings.showVideoDurationBadge,
                     showFormatBadge = settings.showMediaFormatBadge,
+                    showFileNames = settings.showFileNames,
+                    showFastScrollbar = settings.showFastScrollbar,
                     selectedIds = selectedIds,
                     favorites = favorites,
                     showFavoriteBadge = false,
@@ -2906,7 +2981,11 @@ internal fun GalleryScaffold(
         val isInTrash = destination == 3 && librarySection == "trash"
         val isLockedSection = isVaultActive
         val isPermanentMode = isInTrash || isLockedSection || settings.deleteMode == DeleteMode.PERMANENT
-        var deletePermanently by remember { mutableStateOf(isPermanentMode) }
+        val hasSilentDeleteNow = StorageAccess.hasSilentDeleteAccess(context)
+        var deletePermanently by remember(items) { mutableStateOf(isPermanentMode) }
+        var dontAskAgainThisSession by remember(items) { mutableStateOf(false) }
+        val canSkipInSession = !isInTrash && !isLockedSection &&
+            (settings.deleteMode == DeleteMode.ALWAYS_ASK || deletePermanently == isPermanentMode)
         AlertDialog(
             onDismissRequest = { pendingDeleteItems = null },
             title = {
@@ -2926,23 +3005,53 @@ internal fun GalleryScaffold(
                     Text(
                         if (isLockedSection) stringResource(R.string.delete_vault_desc)
                         else if (isPermanentMode || deletePermanently) stringResource(R.string.delete_permanent_desc)
+                        else if (hasSilentDeleteNow) stringResource(R.string.delete_trash_desc_silent)
                         else stringResource(R.string.delete_trash_desc)
                     )
                     if (!isInTrash && !isLockedSection && settings.deleteMode != DeleteMode.PERMANENT) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { deletePermanently = !deletePermanently }
+                                .clickable {
+                                    deletePermanently = !deletePermanently
+                                    if (settings.deleteMode != DeleteMode.ALWAYS_ASK && deletePermanently != isPermanentMode) {
+                                        dontAskAgainThisSession = false
+                                    }
+                                }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Checkbox(
                                 checked = deletePermanently,
-                                onCheckedChange = { deletePermanently = it }
+                                onCheckedChange = {
+                                    deletePermanently = it
+                                    if (settings.deleteMode != DeleteMode.ALWAYS_ASK && deletePermanently != isPermanentMode) {
+                                        dontAskAgainThisSession = false
+                                    }
+                                }
                             )
                             Text(
                                 text = stringResource(R.string.delete_permanently_checkbox),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                    if (canSkipInSession) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { dontAskAgainThisSession = !dontAskAgainThisSession }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(
+                                checked = dontAskAgainThisSession,
+                                onCheckedChange = { dontAskAgainThisSession = it }
+                            )
+                            Text(
+                                text = stringResource(R.string.delete_dont_ask_session),
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
@@ -2954,11 +3063,18 @@ internal fun GalleryScaffold(
                     val toDelete = items
                     pendingDeleteItems = null
                     clearSelection()
+                    val finalPermanent = isPermanentMode || deletePermanently
+                    if (canSkipInSession && dontAskAgainThisSession) {
+                        DeleteSessionState.skipDeleteConfirm = true
+                        if (settings.deleteMode == DeleteMode.ALWAYS_ASK) {
+                            DeleteSessionState.sessionPermanentChoice = finalPermanent
+                        }
+                    }
                     if (isLockedSection) {
                         onDeleteFromLocked(toDelete) {
                             onTrashFeedbackChange(TrashFeedback(TrashFeedbackType.PERMANENTLY_DELETED, toDelete.size))
                         }
-                    } else if (isInTrash || deletePermanently) {
+                    } else if (isInTrash || finalPermanent) {
                         handleDeletePermanently(toDelete)
                     } else {
                         handleTrash(toDelete)

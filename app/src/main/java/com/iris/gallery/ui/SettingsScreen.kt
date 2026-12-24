@@ -49,6 +49,11 @@ import androidx.compose.animation.togetherWith
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.iris.gallery.data.StorageAccess
 import android.provider.DocumentsContract
 import java.io.File
 import kotlinx.coroutines.launch
@@ -236,6 +241,7 @@ fun SettingsScreen(
     }
 
     fun clearCache() {
+        ThumbnailCache.clear()
         runCatching {
             context.cacheDir.deleteRecursively()
             context.externalCacheDir?.deleteRecursively()
@@ -381,6 +387,13 @@ fun SettingsScreen(
         val groupRawJpegTitle = stringResource(R.string.settings_group_raw_jpeg_title)
         val groupRawJpegDesc = stringResource(R.string.settings_group_raw_jpeg_desc)
         val showGroupRawJpeg = layoutSectionMatch || matches(groupRawJpegTitle, groupRawJpegDesc, "raw", "dng", "jpeg")
+        val showFastScrollbarSetting = layoutSectionMatch || matches(
+            stringResource(R.string.settings_fast_scrollbar_title),
+            stringResource(R.string.settings_fast_scrollbar_desc),
+            "scroll",
+            "bar",
+            "scrubber",
+        )
         val cornerStyleTitle = stringResource(R.string.settings_corner_style)
         val cornerSharp = stringResource(R.string.settings_corner_sharp)
         val cornerSubtle = stringResource(R.string.settings_corner_subtle)
@@ -442,6 +455,12 @@ fun SettingsScreen(
         val albumLabelsTitle = stringResource(R.string.settings_album_labels_title)
         val albumLabelsDesc = stringResource(R.string.settings_album_labels_desc)
         val showAlbumLabels = badgesSectionMatch || matches(albumLabelsTitle, albumLabelsDesc)
+        val showFileNamesSetting = badgesSectionMatch || matches(
+            stringResource(R.string.settings_file_names_title),
+            stringResource(R.string.settings_file_names_desc),
+            "filename",
+            "title",
+        )
 
         val viewerSectionTitle = stringResource(R.string.settings_section_viewer)
         val viewerSectionMatch = matches(viewerSectionTitle)
@@ -527,41 +546,11 @@ fun SettingsScreen(
         val showHiddenItemsToggle = behaviorSectionMatch || matches(showHiddenItemsTitle, showHiddenItemsDesc)
         val startupTabTitle = stringResource(R.string.settings_startup_tab)
         val showStartupTab = behaviorSectionMatch || matches(startupTabTitle, tabMediaStr, tabAlbumsStr, tabFavoritesStr, tabLibraryStr, tabVaultStr)
-        val appLockTitle = stringResource(R.string.settings_app_lock_title)
-        val appLockDesc = stringResource(R.string.settings_app_lock_desc)
-        val changePinStr = stringResource(R.string.settings_change_pin)
-        val bioUnlockTitle = stringResource(R.string.settings_biometric_unlock_title)
-        val bioUnlockDesc = stringResource(R.string.settings_biometric_unlock_desc)
-        val showAppLock = privacySectionMatch || matches(appLockTitle, appLockDesc, changePinStr, bioUnlockTitle, bioUnlockDesc)
-        val hideVaultTitle = stringResource(R.string.settings_hide_vault_title)
-        val hideVaultDesc = stringResource(R.string.settings_hide_vault_desc)
-        val showHideVault = privacySectionMatch || matches(hideVaultTitle, hideVaultDesc)
-        val storageAccessTitle = stringResource(R.string.settings_storage_access_title)
-        val storageAccessDescGranted = stringResource(R.string.settings_storage_access_desc_granted)
-        val storageAccessDescPrompt = stringResource(R.string.settings_storage_access_desc_prompt)
-        val showStorageAccess = Build.VERSION.SDK_INT <= 29 &&
-            (privacySectionMatch || matches(storageAccessTitle, storageAccessDescGranted, storageAccessDescPrompt))
-        val silentVaultTitle = stringResource(R.string.settings_silent_vault_title)
-        val silentVaultDescGranted = stringResource(R.string.settings_silent_vault_desc_granted)
-        val silentVaultDescPrompt = stringResource(R.string.settings_silent_vault_desc_prompt)
-        val showSilentVault = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && settings.vaultHideFromStorage &&
-            (privacySectionMatch || matches(silentVaultTitle, silentVaultDescGranted, silentVaultDescPrompt))
-        val vaultBioTitle = stringResource(R.string.settings_vault_biometric_title)
-        val vaultBioDesc = stringResource(R.string.settings_vault_biometric_desc)
-        val showVaultBio = privacySectionMatch || matches(vaultBioTitle, vaultBioDesc)
-        val confirmDeleteTitle = stringResource(R.string.settings_confirm_delete_title)
-        val confirmDeleteDesc = stringResource(R.string.settings_confirm_delete_desc)
-        val showConfirmDelete = privacySectionMatch || matches(confirmDeleteTitle, confirmDeleteDesc)
-        val deleteModeTitle = stringResource(R.string.settings_delete_mode_title)
-        val deleteModeDesc = stringResource(R.string.settings_delete_mode_desc)
-        val deleteModeTrash = stringResource(R.string.settings_delete_mode_trash)
-        val deleteModePerm = stringResource(R.string.settings_delete_mode_permanent)
-        val deleteModeAsk = stringResource(R.string.settings_delete_mode_always_ask)
-        val showDeleteMode = privacySectionMatch || matches(deleteModeTitle, deleteModeDesc, deleteModeTrash, deleteModePerm, deleteModeAsk)
-        val systemTrashTitle = stringResource(R.string.settings_system_trash_title)
-        val systemTrashDesc = stringResource(R.string.settings_system_trash_desc)
-        val showSystemTrash = Build.VERSION.SDK_INT >= 30 &&
-            (privacySectionMatch || matches(systemTrashTitle, systemTrashDesc))
+        val privacyMatches = rememberPrivacySearchMatches(
+            settings = settings,
+            privacySectionMatch = privacySectionMatch,
+            matches = { texts -> matches(*texts) },
+        )
         val prefEditorTitle = stringResource(R.string.settings_preferred_editor_title)
         val prefEditorDesc = stringResource(R.string.settings_preferred_editor_desc)
         val editorAsk = stringResource(R.string.settings_editor_always_ask)
@@ -588,10 +577,6 @@ fun SettingsScreen(
         val overwriteTitle = stringResource(R.string.settings_editor_overwrite_title)
         val overwriteDesc = stringResource(R.string.settings_editor_overwrite_desc)
         val showOverwrite = behaviorSectionMatch || matches(overwriteTitle, overwriteDesc)
-        val secureSharingTitle = stringResource(R.string.settings_secure_sharing_title)
-        val secureSharingModeTitle = stringResource(settings.secureSharingMode.getTitleRes())
-        val secureSharingModeDesc = stringResource(settings.secureSharingMode.getDescriptionRes())
-        val showSecureSharing = privacySectionMatch || matches(secureSharingTitle, secureSharingModeTitle, secureSharingModeDesc)
 
         val storageSectionTitle = stringResource(R.string.settings_section_storage)
         val storageSectionMatch = matches(storageSectionTitle)
@@ -623,15 +608,14 @@ fun SettingsScreen(
         val showAboutSection = matches(aboutTitle, aboutSubtitle)
 
         val hasAnyAppearance = showThemeMode || showAmoled || showMaterialYou || showCustomAccents
-        val hasAnyLayout = showGridLayout || showAnimateGifs || showGroupRawJpeg || showCornerStyle || showGridSpacing || showPhotosTileSize || showAlbumsTileSize
-        val hasAnyBadges = showTimeline || showTimelineDateSource || showBadgeDuration || showBadgeFormats || showAlbumCount || showAlbumLabels
+        val hasAnyLayout = showGridLayout || showAnimateGifs || showGroupRawJpeg || showFastScrollbarSetting || showCornerStyle || showGridSpacing || showPhotosTileSize || showAlbumsTileSize
+        val hasAnyBadges = showTimeline || showTimelineDateSource || showBadgeDuration || showBadgeFormats || showAlbumCount || showAlbumLabels || showFileNamesSetting
         val hasAnyViewer = showViewerHeader || showAutoplay || showLoop || showVideoDoubleTap ||
             showVideoGestures || showUserComments || showFilmstrip || showPinchRotate || showImageRotateBtn || showMultiStageZoom
         val hasAnyNavBehavior = showNavTabs || showTiltNavIcons || showNavBarStyle || showNavLabelMode ||
             showSelectionPillSetting || showAlbumFilters || showGlobalAlbumSearch || showHiddenItemsToggle ||
             showStartupTab || showPreferredEditor || showOverwrite
-        val hasAnyPrivacySecurity = showAppLock || showHideVault || showStorageAccess || showSilentVault ||
-            showVaultBio || showConfirmDelete || showDeleteMode || showSystemTrash || showSecureSharing
+        val hasAnyPrivacySecurity = privacyMatches.hasAny
         val hasAnyStorage = showBackupRestore || showVaultBackup || showRescanMedia || showExcludedFoldersBtn || showClearCache || showResetAll
         val hasAnyMatches = showLanguageSection || hasAnyAppearance || hasAnyLayout ||
             hasAnyBadges || hasAnyViewer || showMemories || hasAnyNavBehavior ||
@@ -1039,6 +1023,16 @@ fun SettingsScreen(
                             subtitle = groupRawJpegDesc,
                             checked = settings.groupRawJpegPairs,
                             onCheckedChange = { preferences.setGroupRawJpegPairs(it) }
+                        )
+                    }
+                }
+                if (showFastScrollbarSetting) {
+                    add {
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_fast_scrollbar_title),
+                            subtitle = stringResource(R.string.settings_fast_scrollbar_desc),
+                            checked = settings.showFastScrollbar,
+                            onCheckedChange = { preferences.setShowFastScrollbar(it) }
                         )
                     }
                 }
@@ -1589,6 +1583,16 @@ fun SettingsScreen(
                             subtitle = albumLabelsDesc,
                             checked = settings.showAlbumLabels,
                             onCheckedChange = { preferences.setShowAlbumLabels(it) }
+                        )
+                    }
+                }
+                if (showFileNamesSetting) {
+                    add {
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_file_names_title),
+                            subtitle = stringResource(R.string.settings_file_names_desc),
+                            checked = settings.showFileNames,
+                            onCheckedChange = { preferences.setShowFileNames(it) }
                         )
                     }
                 }
@@ -2297,294 +2301,15 @@ fun SettingsScreen(
         }
 
         item {
-            val privacyBlocks = buildList<@Composable () -> Unit> {
-                if (showAppLock) {
-                    add {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    SettingsSwitchRow(
-                        title = appLockTitle,
-                        subtitle = appLockDesc,
-                        checked = settings.appLockEnabled && settings.hasPin,
-                        onCheckedChange = { isChecked ->
-                            if (isChecked) {
-                                if (settings.hasPin) {
-                                    preferences.setAppLockEnabled(true)
-                                } else {
-                                    showSetPinDialog = true
-                                }
-                            } else {
-                                if (settings.hasPin) {
-                                    showDisablePinDialog = true
-                                } else {
-                                    preferences.setAppLockEnabled(false)
-                                }
-                            }
-                        }
-                    )
-
-                    if (settings.hasPin) {
-                        OutlinedButton(
-                            onClick = { showChangePinDialog = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(changePinStr)
-                        }
-
-                        if (isBiometricHardwareAvailable(context)) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                            SettingsSwitchRow(
-                                title = bioUnlockTitle,
-                                subtitle = bioUnlockDesc,
-                                checked = settings.appLockBiometricsEnabled,
-                                onCheckedChange = { preferences.setAppLockBiometricsEnabled(it) }
-                            )
-                        }
-                    }
-                        }
-                    }
-                }
-                if (showHideVault) {
-                    add {
-                        SettingsSwitchRow(
-                            title = hideVaultTitle,
-                            subtitle = hideVaultDesc,
-                            checked = settings.vaultHideFromStorage,
-                            onCheckedChange = { preferences.setVaultHideFromStorage(it) }
-                        )
-                    }
-                }
-                if (showStorageAccess) {
-                    add {
-                        val hasStorage = remember(context) { com.iris.gallery.data.StorageAccess.hasWriteAccess(context) }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(
-                                    storageAccessTitle,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    if (hasStorage) storageAccessDescGranted
-                                    else storageAccessDescPrompt,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (hasStorage) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Outlined.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                Button(
-                                    onClick = {
-                                        val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                            data = Uri.parse("package:${context.packageName}")
-                                        }
-                                        runCatching { context.startActivity(intent) }
-                                    }
-                                ) {
-                                    Text(stringResource(R.string.settings_storage_access_button))
-                                }
-                            }
-                        }
-                    }
-                }
-                if (showSilentVault) {
-                    add {
-                        val hasAllFiles = remember(context) { Environment.isExternalStorageManager() }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(
-                                    silentVaultTitle,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    if (hasAllFiles) silentVaultDescGranted
-                                    else silentVaultDescPrompt,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (hasAllFiles) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Outlined.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                Button(
-                                    onClick = {
-                                        val intent = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                                            data = Uri.parse("package:${context.packageName}")
-                                        }
-                                        runCatching { context.startActivity(intent) }
-                                            .onFailure {
-                                                runCatching {
-                                                    context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                                                }
-                                            }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(stringResource(R.string.action_grant), style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                        }
-                    }
-                }
-                if (showVaultBio) {
-                    add {
-                        SettingsSwitchRow(
-                            title = vaultBioTitle,
-                            subtitle = vaultBioDesc,
-                            checked = settings.biometricLockEnabled,
-                            onCheckedChange = { preferences.setBiometricLockEnabled(it) }
-                        )
-                    }
-                }
-                if (showConfirmDelete) {
-                    add {
-                        SettingsSwitchRow(
-                            title = confirmDeleteTitle,
-                            subtitle = confirmDeleteDesc,
-                            checked = settings.confirmDelete,
-                            onCheckedChange = { preferences.setConfirmDelete(it) }
-                        )
-                    }
-                }
-                if (showDeleteMode) {
-                    add {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            deleteModeTitle,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            deleteModeDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                modifier = Modifier.weight(1f),
-                                selected = settings.deleteMode == DeleteMode.TRASH,
-                                onClick = { preferences.setDeleteMode(DeleteMode.TRASH) },
-                                label = { Text(deleteModeTrash, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            )
-                            FilterChip(
-                                modifier = Modifier.weight(1f),
-                                selected = settings.deleteMode == DeleteMode.PERMANENT,
-                                onClick = { preferences.setDeleteMode(DeleteMode.PERMANENT) },
-                                label = { Text(deleteModePerm, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            )
-                            FilterChip(
-                                modifier = Modifier.weight(1f),
-                                selected = settings.deleteMode == DeleteMode.ALWAYS_ASK,
-                                onClick = { preferences.setDeleteMode(DeleteMode.ALWAYS_ASK) },
-                                label = { Text(deleteModeAsk, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            )
-                        }
-                    }
-                    }
-                }
-                if (showSystemTrash) {
-                    add {
-                        SettingsSwitchRow(
-                            title = systemTrashTitle,
-                            subtitle = systemTrashDesc,
-                            checked = settings.useSystemTrash,
-                            onCheckedChange = { preferences.setUseSystemTrash(it) }
-                        )
-                    }
-                }
-                if (showSecureSharing) {
-                    add {
-                        Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { showSecureSharingDialog = true }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f).padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Security,
-                                    contentDescription = null,
-                                    tint = if (settings.secureSharingMode != SecureSharingMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    secureSharingTitle,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                            Text(
-                                secureSharingModeTitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (settings.secureSharingMode != SecureSharingMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                secureSharingModeDesc,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowForwardIos,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    }
-                }
-            }
-            SettingsSectionCard(privacyBlocks)
+            SettingsPrivacySecurityCard(
+                settings = settings,
+                preferences = preferences,
+                matches = privacyMatches,
+                onOpenSetPin = { showSetPinDialog = true },
+                onOpenDisablePin = { showDisablePinDialog = true },
+                onOpenChangePin = { showChangePinDialog = true },
+                onOpenSecureSharing = { showSecureSharingDialog = true },
+            )
         }
         }
 
@@ -3403,4 +3128,523 @@ private fun SettingsHubGroupCard(entries: List<SettingsHubEntry>) {
             }
         }
     }
+}
+
+private data class PrivacySearchMatches(
+    val showAppLock: Boolean,
+    val showHideVault: Boolean,
+    val showStorageAccess: Boolean,
+    val showSilentVault: Boolean,
+    val showManageMedia: Boolean,
+    val showVaultBio: Boolean,
+    val showConfirmDelete: Boolean,
+    val showDeleteMode: Boolean,
+    val showSystemTrash: Boolean,
+    val showSecureSharing: Boolean,
+) {
+    val hasAny: Boolean
+        get() = showAppLock || showHideVault || showStorageAccess || showSilentVault || showManageMedia ||
+            showVaultBio || showConfirmDelete || showDeleteMode || showSystemTrash || showSecureSharing
+}
+
+@Composable
+private fun rememberPrivacySearchMatches(
+    settings: SettingsState,
+    privacySectionMatch: Boolean,
+    matches: (Array<out String>) -> Boolean,
+): PrivacySearchMatches {
+    val showAppLock = privacySectionMatch || matches(
+        arrayOf(
+            stringResource(R.string.settings_app_lock_title),
+            stringResource(R.string.settings_app_lock_desc),
+            stringResource(R.string.settings_change_pin),
+            stringResource(R.string.settings_biometric_unlock_title),
+            stringResource(R.string.settings_biometric_unlock_desc),
+        )
+    )
+    val showHideVault = privacySectionMatch || matches(
+        arrayOf(
+            stringResource(R.string.settings_hide_vault_title),
+            stringResource(R.string.settings_hide_vault_desc),
+        )
+    )
+    val showStorageAccess = Build.VERSION.SDK_INT <= 29 && (
+        privacySectionMatch || matches(
+            arrayOf(
+                stringResource(R.string.settings_storage_access_title),
+                stringResource(R.string.settings_storage_access_desc_granted),
+                stringResource(R.string.settings_storage_access_desc_prompt),
+            )
+        )
+    )
+    val showSilentVault = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && settings.vaultHideFromStorage && (
+        privacySectionMatch || matches(
+            arrayOf(
+                stringResource(R.string.settings_silent_vault_title),
+                stringResource(R.string.settings_silent_vault_desc_granted),
+                stringResource(R.string.settings_silent_vault_desc_prompt),
+            )
+        )
+    )
+    val showManageMedia = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+        privacySectionMatch || matches(
+            arrayOf(
+                stringResource(R.string.settings_manage_media_title),
+                stringResource(R.string.settings_manage_media_desc_granted),
+                stringResource(R.string.settings_manage_media_desc_prompt),
+                "delete",
+                "permission",
+            )
+        )
+    )
+    val showVaultBio = privacySectionMatch || matches(
+        arrayOf(
+            stringResource(R.string.settings_vault_biometric_title),
+            stringResource(R.string.settings_vault_biometric_desc),
+        )
+    )
+    val showConfirmDelete = privacySectionMatch || matches(
+        arrayOf(
+            stringResource(R.string.settings_confirm_delete_title),
+            stringResource(R.string.settings_confirm_delete_desc),
+        )
+    )
+    val showDeleteMode = privacySectionMatch || matches(
+        arrayOf(
+            stringResource(R.string.settings_delete_mode_title),
+            stringResource(R.string.settings_delete_mode_desc),
+            stringResource(R.string.settings_delete_mode_trash),
+            stringResource(R.string.settings_delete_mode_permanent),
+            stringResource(R.string.settings_delete_mode_always_ask),
+        )
+    )
+    val showSystemTrash = Build.VERSION.SDK_INT >= 30 && (
+        privacySectionMatch || matches(
+            arrayOf(
+                stringResource(R.string.settings_system_trash_title),
+                stringResource(R.string.settings_system_trash_desc),
+            )
+        )
+    )
+    val showSecureSharing = privacySectionMatch || matches(
+        arrayOf(
+            stringResource(R.string.settings_secure_sharing_title),
+            stringResource(settings.secureSharingMode.getTitleRes()),
+            stringResource(settings.secureSharingMode.getDescriptionRes()),
+        )
+    )
+    return PrivacySearchMatches(
+        showAppLock = showAppLock,
+        showHideVault = showHideVault,
+        showStorageAccess = showStorageAccess,
+        showSilentVault = showSilentVault,
+        showManageMedia = showManageMedia,
+        showVaultBio = showVaultBio,
+        showConfirmDelete = showConfirmDelete,
+        showDeleteMode = showDeleteMode,
+        showSystemTrash = showSystemTrash,
+        showSecureSharing = showSecureSharing,
+    )
+}
+
+@Composable
+private fun SettingsPrivacySecurityCard(
+    settings: SettingsState,
+    preferences: SettingsPreferences,
+    matches: PrivacySearchMatches,
+    onOpenSetPin: () -> Unit,
+    onOpenDisablePin: () -> Unit,
+    onOpenChangePin: () -> Unit,
+    onOpenSecureSharing: () -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasAllFiles by remember(context) {
+        mutableStateOf(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager())
+    }
+    var hasManageMedia by remember(context) {
+        mutableStateOf(StorageAccess.canManageMedia(context))
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    hasAllFiles = Environment.isExternalStorageManager()
+                }
+                hasManageMedia = StorageAccess.canManageMedia(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    val privacyBlocks = buildList<@Composable () -> Unit> {
+        if (matches.showAppLock) {
+            add {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.settings_app_lock_title),
+                        subtitle = stringResource(R.string.settings_app_lock_desc),
+                        checked = settings.appLockEnabled && settings.hasPin,
+                        onCheckedChange = { isChecked ->
+                            if (isChecked) {
+                                if (settings.hasPin) {
+                                    preferences.setAppLockEnabled(true)
+                                } else {
+                                    onOpenSetPin()
+                                }
+                            } else {
+                                if (settings.hasPin) {
+                                    onOpenDisablePin()
+                                } else {
+                                    preferences.setAppLockEnabled(false)
+                                }
+                            }
+                        }
+                    )
+
+                    if (settings.hasPin) {
+                        OutlinedButton(
+                            onClick = onOpenChangePin,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(stringResource(R.string.settings_change_pin))
+                        }
+
+                        if (isBiometricHardwareAvailable(context)) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                            SettingsSwitchRow(
+                                title = stringResource(R.string.settings_biometric_unlock_title),
+                                subtitle = stringResource(R.string.settings_biometric_unlock_desc),
+                                checked = settings.appLockBiometricsEnabled,
+                                onCheckedChange = { preferences.setAppLockBiometricsEnabled(it) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (matches.showHideVault) {
+            add {
+                SettingsSwitchRow(
+                    title = stringResource(R.string.settings_hide_vault_title),
+                    subtitle = stringResource(R.string.settings_hide_vault_desc),
+                    checked = settings.vaultHideFromStorage,
+                    onCheckedChange = { preferences.setVaultHideFromStorage(it) }
+                )
+            }
+        }
+        if (matches.showStorageAccess) {
+            add {
+                val hasStorage = remember(context) { StorageAccess.hasWriteAccess(context) }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            stringResource(R.string.settings_storage_access_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            if (hasStorage) stringResource(R.string.settings_storage_access_desc_granted)
+                            else stringResource(R.string.settings_storage_access_desc_prompt),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (hasStorage) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                runCatching { context.startActivity(intent) }
+                            }
+                        ) {
+                            Text(stringResource(R.string.settings_storage_access_button))
+                        }
+                    }
+                }
+            }
+        }
+        if (matches.showSilentVault) {
+            add {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            stringResource(R.string.settings_silent_vault_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            if (hasAllFiles) stringResource(R.string.settings_silent_vault_desc_granted)
+                            else stringResource(R.string.settings_silent_vault_desc_prompt),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (hasAllFiles) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                val intent = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                runCatching { context.startActivity(intent) }
+                                    .onFailure {
+                                        runCatching {
+                                            context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                        }
+                                    }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(stringResource(R.string.action_grant), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+        if (matches.showManageMedia) {
+            add {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            stringResource(R.string.settings_manage_media_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            if (hasManageMedia) stringResource(R.string.settings_manage_media_desc_granted)
+                            else stringResource(R.string.settings_manage_media_desc_prompt),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (hasManageMedia) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    val intent = Intent(android.provider.Settings.ACTION_REQUEST_MANAGE_MEDIA).apply {
+                                        data = Uri.parse("package:${context.packageName}")
+                                    }
+                                    runCatching { context.startActivity(intent) }
+                                        .onFailure {
+                                            runCatching {
+                                                context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_MANAGE_MEDIA))
+                                            }
+                                        }
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(stringResource(R.string.action_grant), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+        if (matches.showVaultBio) {
+            add {
+                SettingsSwitchRow(
+                    title = stringResource(R.string.settings_vault_biometric_title),
+                    subtitle = stringResource(R.string.settings_vault_biometric_desc),
+                    checked = settings.biometricLockEnabled,
+                    onCheckedChange = { preferences.setBiometricLockEnabled(it) }
+                )
+            }
+        }
+        if (matches.showConfirmDelete) {
+            add {
+                SettingsSwitchRow(
+                    title = stringResource(R.string.settings_confirm_delete_title),
+                    subtitle = stringResource(R.string.settings_confirm_delete_desc),
+                    checked = settings.confirmDelete,
+                    onCheckedChange = { preferences.setConfirmDelete(it) }
+                )
+            }
+        }
+        if (matches.showDeleteMode) {
+            add {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.settings_delete_mode_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        stringResource(R.string.settings_delete_mode_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            modifier = Modifier.weight(1f),
+                            selected = settings.deleteMode == DeleteMode.TRASH,
+                            onClick = { preferences.setDeleteMode(DeleteMode.TRASH) },
+                            label = {
+                                Text(
+                                    stringResource(R.string.settings_delete_mode_trash),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        )
+                        FilterChip(
+                            modifier = Modifier.weight(1f),
+                            selected = settings.deleteMode == DeleteMode.PERMANENT,
+                            onClick = { preferences.setDeleteMode(DeleteMode.PERMANENT) },
+                            label = {
+                                Text(
+                                    stringResource(R.string.settings_delete_mode_permanent),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        )
+                        FilterChip(
+                            modifier = Modifier.weight(1f),
+                            selected = settings.deleteMode == DeleteMode.ALWAYS_ASK,
+                            onClick = { preferences.setDeleteMode(DeleteMode.ALWAYS_ASK) },
+                            label = {
+                                Text(
+                                    stringResource(R.string.settings_delete_mode_always_ask),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        if (matches.showSystemTrash) {
+            add {
+                SettingsSwitchRow(
+                    title = stringResource(R.string.settings_system_trash_title),
+                    subtitle = stringResource(R.string.settings_system_trash_desc),
+                    checked = settings.useSystemTrash,
+                    onCheckedChange = { preferences.setUseSystemTrash(it) }
+                )
+            }
+        }
+        if (matches.showSecureSharing) {
+            add {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onOpenSecureSharing() }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Security,
+                                contentDescription = null,
+                                tint = if (settings.secureSharingMode != SecureSharingMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                stringResource(R.string.settings_secure_sharing_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Text(
+                            stringResource(settings.secureSharingMode.getTitleRes()),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (settings.secureSharingMode != SecureSharingMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            stringResource(settings.secureSharingMode.getDescriptionRes()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Outlined.ArrowForwardIos,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+    SettingsSectionCard(privacyBlocks)
 }

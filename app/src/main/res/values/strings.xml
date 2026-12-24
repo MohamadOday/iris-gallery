@@ -1102,4 +1102,13 @@
     <string name="toast_vault_backup_imported_with_skipped">Restored %1$d Vault items (%2$d duplicates skipped)</string>
     <string name="toast_vault_backup_all_duplicates">All %1$d Vault items are already in your Vault</string>
     <string name="toast_vault_backup_import_failed">Could not restore Vault backup</string>
+    <string name="settings_file_names_title">Show file names</string>
+    <string name="settings_file_names_desc">Display file names below each item in the media grid</string>
+    <string name="settings_fast_scrollbar_title">Fast scrollbar</string>
+    <string name="settings_fast_scrollbar_desc">Show the draggable scrollbar thumb on the right edge of the photo grid</string>
+    <string name="settings_manage_media_title">Media Management Permission</string>
+    <string name="settings_manage_media_desc_granted">Media management granted — deleting and trashing items skips Android confirmation popups.</string>
+    <string name="settings_manage_media_desc_prompt">Allow Iris to manage media so deleting photos skips Android\'s system prompt and uses an in-app confirmation instead.</string>
+    <string name="delete_dont_ask_session">Don\'t ask again in this session</string>
+    <string name="delete_trash_desc_silent">Move to Trash? You can restore it within 30 days.</string>
 </resources>

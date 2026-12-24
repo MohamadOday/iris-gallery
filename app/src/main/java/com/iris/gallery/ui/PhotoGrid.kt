@@ -2,6 +2,7 @@
 
 package com.iris.gallery.ui
 
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -23,6 +24,8 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -32,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,7 +57,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -63,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,12 +85,16 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.iris.gallery.R
 import com.iris.gallery.data.CornerStyle
 import com.iris.gallery.data.GridSpacing
@@ -93,21 +104,26 @@ import com.iris.gallery.data.TimelineDateFormat
 import com.iris.gallery.data.TimelineDateSource
 import com.iris.gallery.data.timelineTimestamp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+@Immutable
 private data class MosaicTile(
     val image: MediaImage,
     val xOffsetPx: Int,
     val widthPx: Int,
 )
 
+@Immutable
 private sealed interface MosaicEntry {
     val key: String
     val heightPx: Int
 
+    @Immutable
     data class Header(
         override val key: String,
         val title: String,
@@ -116,6 +132,7 @@ private sealed interface MosaicEntry {
         override val heightPx: Int,
     ) : MosaicEntry
 
+    @Immutable
     data class PhotoRow(
         override val key: String,
         val tiles: List<MosaicTile>,
@@ -147,6 +164,7 @@ private fun buildMosaicEntries(
     targetRowHeightPx: Int,
     spacingPx: Int,
     headerHeightPx: Int,
+    extraRowHeightPx: Int = 0,
 ): List<MosaicEntry> {
     if (availableWidthPx <= 0 || targetRowHeightPx <= 0) return emptyList()
     val entries = ArrayList<MosaicEntry>()
@@ -296,7 +314,7 @@ private fun buildMosaicEntries(
                 MosaicEntry.PhotoRow(
                     key = "mrow:$groupIdx:$rowCounter:$firstId",
                     tiles = tiles,
-                    heightPx = rowHeight,
+                    heightPx = rowHeight + extraRowHeightPx,
                 )
             )
             rowCounter++
@@ -328,6 +346,8 @@ internal fun PhotoGrid(
     gridSpacing: GridSpacing = GridSpacing.STANDARD,
     showVideoDuration: Boolean = true,
     showFormatBadge: Boolean = true,
+    showFileNames: Boolean = false,
+    showFastScrollbar: Boolean = true,
     selectedIds: Set<Long> = emptySet(),
     favorites: Set<Long> = emptySet(),
     showFavoriteBadge: Boolean = true,
@@ -415,9 +435,13 @@ internal fun PhotoGrid(
         fallbackAvailableWidthPx
     }
 
-    val estimatedPhotoHeight = remember(actualColumns, availableWidthPx, spacingPx) {
+    val fileNameLabelHeightDp = remember(density) { with(density) { 16.sp.toDp() + 6.dp } }
+    val fileNameLabelHeightPx = remember(showFileNames, density, fileNameLabelHeightDp) {
+        if (showFileNames) with(density) { fileNameLabelHeightDp.roundToPx() } else 0
+    }
+    val estimatedPhotoHeight = remember(actualColumns, availableWidthPx, spacingPx, fileNameLabelHeightPx) {
         val cols = actualColumns.coerceAtLeast(1)
-        maxOf(1, (availableWidthPx - spacingPx * (cols - 1)) / cols)
+        maxOf(1, (availableWidthPx - spacingPx * (cols - 1)) / cols) + fileNameLabelHeightPx
     }
     val estimatedHeaderHeight = remember(density) { with(density) { 50.dp.roundToPx() } }
 
@@ -431,7 +455,7 @@ internal fun PhotoGrid(
         ((raw + 2) / 4) * 4
     }
 
-    val mosaicEntries = remember(isMosaic, groups, showTimeline, availableWidthPx, mosaicTargetRowHeightPx, spacingPx, headerHeight) {
+    val mosaicEntries = remember(isMosaic, groups, showTimeline, availableWidthPx, mosaicTargetRowHeightPx, spacingPx, headerHeight, fileNameLabelHeightPx) {
         if (!isMosaic) emptyList()
         else buildMosaicEntries(
             groups = groups,
@@ -440,6 +464,7 @@ internal fun PhotoGrid(
             targetRowHeightPx = mosaicTargetRowHeightPx,
             spacingPx = spacingPx,
             headerHeightPx = headerHeight,
+            extraRowHeightPx = fileNameLabelHeightPx,
         )
     }
 
@@ -532,7 +557,7 @@ internal fun PhotoGrid(
     var suppressReleaseClickId by remember { mutableStateOf<Long?>(null) }
     val scrubberScope = rememberCoroutineScope()
 
-    val scrollFraction by remember(isMosaic, totalRows, rowOffsets, totalContentHeight) {
+    val scrollFractionState = remember(isMosaic, totalRows, rowOffsets, totalContentHeight) {
         derivedStateOf {
             if (scrubberDragging) {
                 scrubFraction
@@ -574,7 +599,7 @@ internal fun PhotoGrid(
             }
         }
     }
-    val visibleDate by remember(isMosaic, timelineItems, mosaicEntries) {
+    val visibleDateState = remember(isMosaic, timelineItems, mosaicEntries) {
         derivedStateOf {
             if (isMosaic) {
                 if (mosaicEntries.isEmpty()) return@derivedStateOf null
@@ -663,9 +688,11 @@ internal fun PhotoGrid(
 
     var listOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     val currentSpacingPx by rememberUpdatedState(spacingPx)
+    val currentFileNameLabelHeightPx by rememberUpdatedState(fileNameLabelHeightPx)
 
     val boundsResolver: (Long) -> Rect? = remember(gridState, mosaicListState) {
         { mediaId ->
+            val labelExtra = currentFileNameLabelHeightPx
             if (currentIsMosaic) {
                 val entries = currentMosaicEntries
                 var matched: Rect? = null
@@ -674,7 +701,8 @@ internal fun PhotoGrid(
                     val tile = entry.tiles.firstOrNull { it.image.id == mediaId } ?: continue
                     val left = listOriginInRoot.x + currentSpacingPx + tile.xOffsetPx
                     val top = listOriginInRoot.y + visibleRow.offset
-                    matched = Rect(left, top, left + tile.widthPx, top + entry.heightPx)
+                    val thumbH = (entry.heightPx - labelExtra).coerceAtLeast(1)
+                    matched = Rect(left, top, left + tile.widthPx, top + thumbH)
                     break
                 }
                 matched
@@ -683,7 +711,8 @@ internal fun PhotoGrid(
                 if (visible != null) {
                     val left = listOriginInRoot.x + visible.offset.x
                     val top = listOriginInRoot.y + visible.offset.y
-                    Rect(left, top, left + visible.size.width, top + visible.size.height)
+                    val thumbH = (visible.size.height - labelExtra).coerceAtLeast(1)
+                    Rect(left, top, left + visible.size.width, top + thumbH)
                 } else {
                     null
                 }
@@ -758,11 +787,73 @@ internal fun PhotoGrid(
                 }
             }
     ) {
+        val context = LocalContext.current
         val targetThumbnailPx = remember(actualColumns) { getThumbnailTargetSizePx(actualColumns) }
         val normalTileShape = remember(cornerStyle) { RoundedCornerShape(cornerStyle.dp.dp) }
         val selectedTileShape = remember { RoundedCornerShape(14.dp) }
         val checkBadgeShape = remember { RoundedCornerShape(50) }
         val inSelectionMode = selectedIds.isNotEmpty()
+
+        // Prefetch 2-4 rows ahead of the viewport into ThumbnailCache so scrolling hits warm bitmaps.
+        LaunchedEffect(isMosaic, mosaicEntries, timelineItems, targetThumbnailPx, actualColumns, fileNameLabelHeightPx) {
+            snapshotFlow {
+                if (scrubberDragging) {
+                    null
+                } else if (isMosaic) {
+                    val visible = mosaicListState.layoutInfo.visibleItemsInfo
+                    if (visible.isEmpty()) null else visible.first().index to visible.last().index
+                } else {
+                    val visible = gridState.layoutInfo.visibleItemsInfo
+                    if (visible.isEmpty()) null else visible.first().index to visible.last().index
+                }
+            }
+                .distinctUntilChanged()
+                .collectLatest { range ->
+                    val (firstIdx, lastIdx) = range ?: return@collectLatest
+                    if (isMosaic) {
+                        val aheadEnd = (lastIdx + 4).coerceAtMost(mosaicEntries.lastIndex)
+                        val behindStart = (firstIdx - 2).coerceAtLeast(0)
+                        for (r in (lastIdx + 1)..aheadEnd) {
+                            val row = mosaicEntries.getOrNull(r) as? MosaicEntry.PhotoRow ?: continue
+                            val imgH = (row.heightPx - fileNameLabelHeightPx).coerceAtLeast(1)
+                            for (tile in row.tiles) {
+                                val sz = bucketThumbnailSizePx(maxOf(tile.widthPx, imgH)).coerceAtMost(512)
+                                if (!ThumbnailCache.hasExact(tile.image.id, sz)) {
+                                    prefetchThumbnail(context, tile.image, sz)
+                                }
+                            }
+                        }
+                        for (r in (firstIdx - 1) downTo behindStart) {
+                            val row = mosaicEntries.getOrNull(r) as? MosaicEntry.PhotoRow ?: continue
+                            val imgH = (row.heightPx - fileNameLabelHeightPx).coerceAtLeast(1)
+                            for (tile in row.tiles) {
+                                val sz = bucketThumbnailSizePx(maxOf(tile.widthPx, imgH)).coerceAtMost(512)
+                                if (!ThumbnailCache.hasExact(tile.image.id, sz)) {
+                                    prefetchThumbnail(context, tile.image, sz)
+                                }
+                            }
+                        }
+                    } else {
+                        val cols = actualColumns.coerceAtLeast(1)
+                        val aheadCount = (cols * 3).coerceIn(8, 24)
+                        val behindCount = (cols * 2).coerceIn(4, 12)
+                        val aheadEnd = (lastIdx + aheadCount).coerceAtMost(timelineItems.lastIndex)
+                        val behindStart = (firstIdx - behindCount).coerceAtLeast(0)
+                        for (i in (lastIdx + 1)..aheadEnd) {
+                            val img = timelineItems.getOrNull(i) ?: continue
+                            if (!ThumbnailCache.hasExact(img.id, targetThumbnailPx)) {
+                                prefetchThumbnail(context, img, targetThumbnailPx)
+                            }
+                        }
+                        for (i in (firstIdx - 1) downTo behindStart) {
+                            val img = timelineItems.getOrNull(i) ?: continue
+                            if (!ThumbnailCache.hasExact(img.id, targetThumbnailPx)) {
+                                prefetchThumbnail(context, img, targetThumbnailPx)
+                            }
+                        }
+                    }
+                }
+        }
 
         if (isMosaic) {
             LazyColumn(
@@ -914,7 +1005,6 @@ internal fun PhotoGrid(
                         }
                     }
                 ) { entry ->
-                    val animMod = if (scrubberDragging) Modifier else Modifier.animateItem(fadeInSpec = null)
                     when (entry) {
                         is MosaicEntry.Header -> {
                             val wholeDateSelected = entry.itemIds.isNotEmpty() && entry.itemIds.all { it in selectedIds }
@@ -930,7 +1020,7 @@ internal fun PhotoGrid(
                                 )
                             } else Modifier
                             Row(
-                                animMod
+                                Modifier
                                     .fillMaxWidth()
                                     .then(headerClickModifier)
                                     .padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 8.dp),
@@ -956,7 +1046,7 @@ internal fun PhotoGrid(
                         is MosaicEntry.PhotoRow -> {
                             val rowHeightDp = with(density) { entry.heightPx.toDp() }
                             Row(
-                                modifier = animMod
+                                modifier = Modifier
                                     .fillMaxWidth()
                                     .height(rowHeightDp),
                                 horizontalArrangement = Arrangement.spacedBy(gridSpacing.dp.dp),
@@ -965,8 +1055,9 @@ internal fun PhotoGrid(
                                     val image = tile.image
                                     val selected = inSelectionMode && image.id in selectedIds
                                     val tileWidthDp = with(density) { tile.widthPx.toDp() }
-                                    val tileTargetPx = remember(tile.widthPx, entry.heightPx) {
-                                        bucketThumbnailSizePx(maxOf(tile.widthPx, entry.heightPx)).coerceAtMost(512)
+                                    val imageHeightPx = (entry.heightPx - fileNameLabelHeightPx).coerceAtLeast(1)
+                                    val tileTargetPx = remember(tile.widthPx, imageHeightPx) {
+                                        bucketThumbnailSizePx(maxOf(tile.widthPx, imageHeightPx)).coerceAtMost(512)
                                     }
                                     val thumbMod = if (selected) {
                                         Modifier
@@ -978,45 +1069,107 @@ internal fun PhotoGrid(
                                     } else {
                                         Modifier.fillMaxSize()
                                     }
-                                    Box(
-                                        Modifier
-                                            .width(tileWidthDp)
-                                            .fillMaxHeight()
-                                            .clip(if (selected) selectedTileShape else normalTileShape)
-                                            .combinedClickable(
-                                                onClick = {
-                                                    if (suppressReleaseClickId == image.id) suppressReleaseClickId = null
-                                                    else onOpen(image)
-                                                },
-                                                onLongClick = null
-                                            )
-                                    ) {
-                                        MediaThumbnail(
-                                            image = image,
-                                            modifier = thumbMod,
-                                            targetSizePx = tileTargetPx,
-                                            showVideoDuration = showVideoDuration,
-                                            showFormatBadge = showFormatBadge,
-                                            isFavorite = showFavoriteBadge && (image.id in favorites),
-                                            animateGifs = animateGifThumbnails,
-                                            isScrubbing = scrubberDragging,
-                                            onInvalidMedia = onInvalidMedia,
-                                        )
-                                        if (inSelectionMode || selected) {
-                                            androidx.compose.animation.AnimatedVisibility(
-                                                visible = selected,
-                                                enter = fadeIn(tween(120)) + scaleIn(tween(160)),
-                                                exit = fadeOut(tween(100)) + scaleOut(tween(120)),
-                                                modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Filled.CheckCircle,
-                                                    "Selected",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier
-                                                        .size(27.dp)
-                                                        .background(MaterialTheme.colorScheme.surface, checkBadgeShape)
+                                    if (showFileNames) {
+                                        Column(
+                                            Modifier
+                                                .width(tileWidthDp)
+                                                .fillMaxHeight()
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        if (suppressReleaseClickId == image.id) suppressReleaseClickId = null
+                                                        else onOpen(image)
+                                                    },
+                                                    onLongClick = null
                                                 )
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(1f)
+                                                    .clip(if (selected) selectedTileShape else normalTileShape)
+                                            ) {
+                                                MediaThumbnail(
+                                                    image = image,
+                                                    modifier = thumbMod,
+                                                    targetSizePx = tileTargetPx,
+                                                    showVideoDuration = showVideoDuration,
+                                                    showFormatBadge = showFormatBadge,
+                                                    isFavorite = showFavoriteBadge && (image.id in favorites),
+                                                    animateGifs = animateGifThumbnails,
+                                                    isScrubbing = scrubberDragging,
+                                                    onInvalidMedia = onInvalidMedia,
+                                                )
+                                                if (inSelectionMode || selected) {
+                                                    androidx.compose.animation.AnimatedVisibility(
+                                                        visible = selected,
+                                                        enter = fadeIn(tween(120)) + scaleIn(tween(160)),
+                                                        exit = fadeOut(tween(100)) + scaleOut(tween(120)),
+                                                        modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled.CheckCircle,
+                                                            "Selected",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier
+                                                                .size(27.dp)
+                                                                .background(MaterialTheme.colorScheme.surface, checkBadgeShape)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = image.name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(fileNameLabelHeightDp)
+                                                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    } else {
+                                        Box(
+                                            Modifier
+                                                .width(tileWidthDp)
+                                                .fillMaxHeight()
+                                                .clip(if (selected) selectedTileShape else normalTileShape)
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        if (suppressReleaseClickId == image.id) suppressReleaseClickId = null
+                                                        else onOpen(image)
+                                                    },
+                                                    onLongClick = null
+                                                )
+                                        ) {
+                                            MediaThumbnail(
+                                                image = image,
+                                                modifier = thumbMod,
+                                                targetSizePx = tileTargetPx,
+                                                showVideoDuration = showVideoDuration,
+                                                showFormatBadge = showFormatBadge,
+                                                isFavorite = showFavoriteBadge && (image.id in favorites),
+                                                animateGifs = animateGifThumbnails,
+                                                isScrubbing = scrubberDragging,
+                                                onInvalidMedia = onInvalidMedia,
+                                            )
+                                            if (inSelectionMode || selected) {
+                                                androidx.compose.animation.AnimatedVisibility(
+                                                    visible = selected,
+                                                    enter = fadeIn(tween(120)) + scaleIn(tween(160)),
+                                                    exit = fadeOut(tween(100)) + scaleOut(tween(120)),
+                                                    modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.CheckCircle,
+                                                        "Selected",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier
+                                                            .size(27.dp)
+                                                            .background(MaterialTheme.colorScheme.surface, checkBadgeShape)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1179,7 +1332,7 @@ internal fun PhotoGrid(
                                 )
                             } else Modifier
                             Row(
-                                (if (scrubberDragging) Modifier else Modifier.animateItem(fadeInSpec = null))
+                                Modifier
                                     .fillMaxWidth()
                                     .then(headerClickModifier)
                                     .padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 8.dp),
@@ -1200,46 +1353,112 @@ internal fun PhotoGrid(
                         }
                     }
                     items(group.value, key = { it.id }, contentType = { "photo" }) { image ->
-                        val selected = image.id in selectedIds
-                        Box(
-                            (if (scrubberDragging) Modifier else Modifier.animateItem(fadeInSpec = null))
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(if (selected) 14.dp else cornerStyle.dp.dp))
-                                .combinedClickable(
-                                    onClick = {
-                                        if (suppressReleaseClickId == image.id) suppressReleaseClickId = null
-                                        else onOpen(image)
-                                    },
-                                    onLongClick = null
-                                )
-                        ) {
-                            MediaThumbnail(
-                                image = image,
-                                modifier = Modifier.fillMaxSize().graphicsLayer {
-                                    val selectedScale = if (selected) .91f else 1f
-                                    scaleX = selectedScale; scaleY = selectedScale
-                                },
-                                targetSizePx = targetThumbnailPx,
-                                showVideoDuration = showVideoDuration,
-                                showFormatBadge = showFormatBadge,
-                                isFavorite = showFavoriteBadge && (image.id in favorites),
-                                animateGifs = animateGifThumbnails,
-                                isScrubbing = scrubberDragging,
-                                onInvalidMedia = onInvalidMedia,
-                            )
-                            AnimatedVisibility(
-                                selected,
-                                enter = fadeIn(tween(120)) + scaleIn(tween(160)),
-                                exit = fadeOut(tween(100)) + scaleOut(tween(120)),
-                                modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.CheckCircle, "Selected", tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(27.dp).background(
-                                        MaterialTheme.colorScheme.surface,
-                                        RoundedCornerShape(50)
+                        val selected = inSelectionMode && image.id in selectedIds
+                        val tileThumbMod = if (selected) {
+                            Modifier.fillMaxSize().graphicsLayer {
+                                scaleX = .91f; scaleY = .91f
+                            }
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
+                        if (showFileNames) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (suppressReleaseClickId == image.id) suppressReleaseClickId = null
+                                            else onOpen(image)
+                                        },
+                                        onLongClick = null
                                     )
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .clip(if (selected) selectedTileShape else normalTileShape)
+                                ) {
+                                    MediaThumbnail(
+                                        image = image,
+                                        modifier = tileThumbMod,
+                                        targetSizePx = targetThumbnailPx,
+                                        showVideoDuration = showVideoDuration,
+                                        showFormatBadge = showFormatBadge,
+                                        isFavorite = showFavoriteBadge && (image.id in favorites),
+                                        animateGifs = animateGifThumbnails,
+                                        isScrubbing = scrubberDragging,
+                                        onInvalidMedia = onInvalidMedia,
+                                    )
+                                    if (inSelectionMode || selected) {
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            selected,
+                                            enter = fadeIn(tween(120)) + scaleIn(tween(160)),
+                                            exit = fadeOut(tween(100)) + scaleOut(tween(120)),
+                                            modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.CheckCircle, "Selected", tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(27.dp).background(
+                                                    MaterialTheme.colorScheme.surface,
+                                                    checkBadgeShape
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = image.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(fileNameLabelHeightDp)
+                                        .padding(horizontal = 2.dp, vertical = 2.dp),
                                 )
+                            }
+                        } else {
+                            Box(
+                                Modifier
+                                    .aspectRatio(1f)
+                                    .clip(if (selected) selectedTileShape else normalTileShape)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (suppressReleaseClickId == image.id) suppressReleaseClickId = null
+                                            else onOpen(image)
+                                        },
+                                        onLongClick = null
+                                    )
+                            ) {
+                                MediaThumbnail(
+                                    image = image,
+                                    modifier = tileThumbMod,
+                                    targetSizePx = targetThumbnailPx,
+                                    showVideoDuration = showVideoDuration,
+                                    showFormatBadge = showFormatBadge,
+                                    isFavorite = showFavoriteBadge && (image.id in favorites),
+                                    animateGifs = animateGifThumbnails,
+                                    isScrubbing = scrubberDragging,
+                                    onInvalidMedia = onInvalidMedia,
+                                )
+                                if (inSelectionMode || selected) {
+                                    AnimatedVisibility(
+                                        selected,
+                                        enter = fadeIn(tween(120)) + scaleIn(tween(160)),
+                                        exit = fadeOut(tween(100)) + scaleOut(tween(120)),
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.CheckCircle, "Selected", tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(27.dp).background(
+                                                MaterialTheme.colorScheme.surface,
+                                                checkBadgeShape
+                                            )
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1248,98 +1467,232 @@ internal fun PhotoGrid(
         }
 
         val itemCountForScroller = if (isMosaic) images.size else timelineItems.size
-        if (itemCountForScroller > 15) {
-            val isScrollerActive = (if (isMosaic) mosaicListState.isScrollInProgress else gridState.isScrollInProgress) || scrubberDragging
-            val scrollerAlpha by animateFloatAsState(
-                targetValue = if (isScrollerActive) 1f else 0f,
-                animationSpec = tween(
-                    durationMillis = if (isScrollerActive) 150 else 500,
-                    delayMillis = if (isScrollerActive) 0 else 1200
-                ),
-                label = "scrubberAlpha"
+        if (showFastScrollbar && itemCountForScroller > 15) {
+            PhotoGridFastScrollbar(
+                isMosaic = isMosaic,
+                mosaicListState = mosaicListState,
+                gridState = gridState,
+                itemCountForScroller = itemCountForScroller,
+                totalRows = totalRows,
+                totalContentHeight = totalContentHeight,
+                rowOffsets = rowOffsets,
+                rowToItem = rowToItem,
+                bottomPadding = bottomPadding,
+                showDateBubble = showDateBubble,
+                timelineDateSource = timelineDateSource,
+                formatTimelineLabel = formatTimelineLabel,
+                scrubberDragging = scrubberDragging,
+                onScrubberDraggingChange = { scrubberDragging = it },
+                scrubFraction = { scrubFraction },
+                onScrubFractionChange = { scrubFraction = it },
+                onScrubTargetIndexChange = { scrubTargetIndex = it },
+                onScrubThumbIndexChange = { scrubThumbIndex = it },
+                scrollFractionState = scrollFractionState,
+                visibleDateState = visibleDateState,
             )
+        }
+    }
+}
 
-            val thumbColor = MaterialTheme.colorScheme.primary
-            val trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
+@Composable
+private fun BoxScope.PhotoGridFastScrollbar(
+    isMosaic: Boolean,
+    mosaicListState: LazyListState,
+    gridState: LazyGridState,
+    itemCountForScroller: Int,
+    totalRows: Int,
+    totalContentHeight: Int,
+    rowOffsets: IntArray,
+    rowToItem: IntArray,
+    bottomPadding: Dp,
+    showDateBubble: Boolean,
+    timelineDateSource: TimelineDateSource,
+    formatTimelineLabel: (Long) -> String,
+    scrubberDragging: Boolean,
+    onScrubberDraggingChange: (Boolean) -> Unit,
+    scrubFraction: () -> Float,
+    onScrubFractionChange: (Float) -> Unit,
+    onScrubTargetIndexChange: (Int) -> Unit,
+    onScrubThumbIndexChange: (Int) -> Unit,
+    scrollFractionState: State<Float>,
+    visibleDateState: State<MediaImage?>,
+) {
+    val density = LocalDensity.current
+    val scrubberScope = rememberCoroutineScope()
+    val isScrollerActive by remember(isMosaic, mosaicListState, gridState, scrubberDragging) {
+        derivedStateOf {
+            (if (isMosaic) mosaicListState.isScrollInProgress else gridState.isScrollInProgress) || scrubberDragging
+        }
+    }
+    val scrollerAlphaState = animateFloatAsState(
+        targetValue = if (isScrollerActive) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (isScrollerActive) 150 else 500,
+            delayMillis = if (isScrollerActive) 0 else 1200
+        ),
+        label = "scrubberAlpha"
+    )
+    val scrollerVisible by remember {
+        derivedStateOf { scrollerAlphaState.value > 0.01f }
+    }
 
-            if (scrollerAlpha > 0f) {
-                Canvas(
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .padding(bottom = bottomPadding)
-                        .width(40.dp)
-                        .graphicsLayer { alpha = scrollerAlpha }
-                        .pointerInput(isMosaic, itemCountForScroller, totalRows, totalContentHeight) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown()
-                                scrubberDragging = true
-                                val inset = 16.dp.toPx()
-                                val thumbHeight = 48.dp.toPx()
-                                val maxTravel = (size.height - inset * 2 - thumbHeight).coerceAtLeast(1f)
+    val thumbColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
+    var scrollerTrackHeightPx by remember { mutableIntStateOf(0) }
+    var frozenDragHitBoxTopPx by remember { mutableIntStateOf(0) }
+    val currentScrollFractionState by rememberUpdatedState(scrollFractionState)
+    val currentTrackHeightPx by rememberUpdatedState(scrollerTrackHeightPx)
+    val currentScrubberDragging by rememberUpdatedState(scrubberDragging)
 
-                                fun calculateFraction(y: Float): Float {
-                                    val topTarget = y - inset - (thumbHeight / 2f)
-                                    return (topTarget / maxTravel).coerceIn(0f, 1f)
+    val insetPx = remember(density) { with(density) { 16.dp.toPx() } }
+    val thumbHeightPx = remember(density) { with(density) { 48.dp.toPx() } }
+    val hitBoxExtraPx = remember(density) { with(density) { 14.dp.toPx() } }
+    val hitBoxHeightDp = 76.dp
+    val hitBoxHeightPx = remember(density) { with(density) { hitBoxHeightDp.toPx() } }
+
+    fun computeLiveHitBoxTopPx(): Int {
+        val trackH = currentTrackHeightPx
+        if (trackH <= 0) return 0
+        val maxTravelPx = (trackH.toFloat() - insetPx * 2f - thumbHeightPx).coerceAtLeast(1f)
+        val liveThumbTopPx = insetPx + currentScrollFractionState.value.coerceIn(0f, 1f) * maxTravelPx
+        return (liveThumbTopPx - hitBoxExtraPx)
+            .roundToInt()
+            .coerceIn(0, (trackH - hitBoxHeightPx.roundToInt()).coerceAtLeast(0))
+    }
+
+    if (scrollerVisible) {
+        // Visual-only scrollbar track & thumb; reads scrollFraction & alpha strictly in draw phase.
+        Canvas(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .padding(bottom = bottomPadding)
+                .width(24.dp)
+                .onSizeChanged { scrollerTrackHeightPx = it.height }
+                .graphicsLayer { alpha = scrollerAlphaState.value }
+        ) {
+            val inset = 16.dp.toPx()
+            val thumbWidth = 5.dp.toPx()
+            val thumbHeight = 48.dp.toPx()
+            val maxTravel = (size.height - inset * 2 - thumbHeight).coerceAtLeast(0f)
+            val thumbTop = inset + scrollFractionState.value.coerceIn(0f, 1f) * maxTravel
+            val thumbLeft = size.width - thumbWidth - 4.dp.toPx()
+
+            if (scrubberDragging) {
+                val trackWidth = 3.dp.toPx()
+                val trackLeft = size.width - trackWidth - 5.dp.toPx()
+                drawRoundRect(
+                    color = trackColor,
+                    topLeft = Offset(trackLeft, inset),
+                    size = Size(trackWidth, size.height - inset * 2),
+                    cornerRadius = CornerRadius(trackWidth / 2f, trackWidth / 2f)
+                )
+            }
+
+            drawRoundRect(
+                color = thumbColor,
+                topLeft = Offset(thumbLeft, thumbTop),
+                size = Size(thumbWidth, thumbHeight),
+                cornerRadius = CornerRadius(thumbWidth / 2f, thumbWidth / 2f)
+            )
+        }
+
+        // Thumb-only interactive handle; reads scrollFraction strictly in placement & pointer phases.
+        if (scrollerTrackHeightPx > 0) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .offset {
+                        IntOffset(0, if (currentScrubberDragging) frozenDragHitBoxTopPx else computeLiveHitBoxTopPx())
+                    }
+                    .width(28.dp)
+                    .height(hitBoxHeightDp)
+                    .pointerInput(isMosaic, itemCountForScroller, totalRows, totalContentHeight, rowOffsets, rowToItem) {
+                        val dragSlop = viewConfiguration.touchSlop * 0.5f
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val startX = down.position.x
+                            val startY = down.position.y
+                            val startFraction = currentScrollFractionState.value.coerceIn(0f, 1f)
+                            val startBoxTop = computeLiveHitBoxTopPx()
+                            val trackH = currentTrackHeightPx.toFloat().coerceAtLeast(1f)
+                            val maxTravel = (trackH - insetPx * 2f - thumbHeightPx).coerceAtLeast(1f)
+                            val viewportHeight = (if (isMosaic) {
+                                mosaicListState.layoutInfo.viewportSize.height
+                            } else {
+                                gridState.layoutInfo.viewportSize.height
+                            }).toFloat()
+                            val maxScrollPx = (totalContentHeight - viewportHeight).coerceAtLeast(1f)
+
+                            var engaged = false
+                            var lastTargetIndex = -1
+                            var lastOffset = -1
+                            var scrubScrollJob: kotlinx.coroutines.Job? = null
+
+                            fun updateFraction(frac: Float) {
+                                val clampedFrac = frac.coerceIn(0f, 1f)
+                                onScrubFractionChange(clampedFrac)
+                                val targetScrollPx = (clampedFrac * maxScrollPx).toInt()
+                                var targetRow = rowOffsets.binarySearch(targetScrollPx)
+                                if (targetRow < 0) {
+                                    targetRow = (-targetRow - 2).coerceIn(0, totalRows - 1)
                                 }
+                                val rowStart = rowOffsets[targetRow]
+                                val remainder = (targetScrollPx - rowStart).coerceAtLeast(0)
+                                val targetIndex = rowToItem[targetRow]
+                                onScrubTargetIndexChange(targetIndex)
 
-                                val viewportHeight = (if (isMosaic) {
-                                    mosaicListState.layoutInfo.viewportSize.height
-                                } else {
-                                    gridState.layoutInfo.viewportSize.height
-                                }).toFloat()
-                                val maxScrollPx = (totalContentHeight - viewportHeight).coerceAtLeast(1f)
-
-                                var lastTargetIndex = -1
-                                var lastOffset = -1
-                                var scrubScrollJob: kotlinx.coroutines.Job? = null
-                                fun updateTarget(y: Float) {
-                                    val frac = calculateFraction(y)
-                                    scrubFraction = frac
-                                    val targetScrollPx = (frac * maxScrollPx).toInt()
-                                    var targetRow = rowOffsets.binarySearch(targetScrollPx)
-                                    if (targetRow < 0) {
-                                        targetRow = (-targetRow - 2).coerceIn(0, totalRows - 1)
-                                    }
-                                    val rowStart = rowOffsets[targetRow]
-                                    val remainder = (targetScrollPx - rowStart).coerceAtLeast(0)
-                                    val targetIndex = rowToItem[targetRow]
-                                    val offset = remainder
-                                    scrubTargetIndex = targetIndex
-
-                                    val thumbContentPx = (targetScrollPx + y.coerceIn(0f, size.height.toFloat())).toInt()
-                                    var thumbRow = rowOffsets.binarySearch(thumbContentPx)
-                                    if (thumbRow < 0) {
-                                        thumbRow = (-thumbRow - 2).coerceIn(0, totalRows - 1)
-                                    }
-                                    scrubThumbIndex = rowToItem[thumbRow]
-                                    if (targetIndex != lastTargetIndex || kotlin.math.abs(offset - lastOffset) > 8) {
-                                        lastTargetIndex = targetIndex
-                                        lastOffset = offset
-                                        scrubScrollJob?.cancel()
-                                        scrubScrollJob = scrubberScope.launch {
-                                            if (isMosaic) {
-                                                mosaicListState.scrollToItem(targetIndex, offset)
-                                            } else {
-                                                gridState.scrollToItem(targetIndex, offset)
-                                            }
+                                val thumbCenterY = insetPx + (thumbHeightPx / 2f) + clampedFrac * maxTravel
+                                val thumbContentPx = (targetScrollPx + thumbCenterY.coerceIn(0f, trackH)).toInt()
+                                var thumbRow = rowOffsets.binarySearch(thumbContentPx)
+                                if (thumbRow < 0) {
+                                    thumbRow = (-thumbRow - 2).coerceIn(0, totalRows - 1)
+                                }
+                                onScrubThumbIndexChange(rowToItem[thumbRow])
+                                if (targetIndex != lastTargetIndex || abs(remainder - lastOffset) > 8) {
+                                    lastTargetIndex = targetIndex
+                                    lastOffset = remainder
+                                    scrubScrollJob?.cancel()
+                                    scrubScrollJob = scrubberScope.launch {
+                                        if (isMosaic) {
+                                            mosaicListState.scrollToItem(targetIndex, remainder)
+                                        } else {
+                                            gridState.scrollToItem(targetIndex, remainder)
                                         }
                                     }
                                 }
+                            }
 
-                                updateTarget(down.position.y)
-
-                                try {
-                                    var change = down
-                                    do {
-                                        updateTarget(change.position.y)
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
+                                    if (!change.pressed) break
+                                    val dx = change.position.x - startX
+                                    val dy = change.position.y - startY
+                                    if (!engaged) {
+                                        if (abs(dx) > dragSlop && abs(dx) > abs(dy) * 1.2f) {
+                                            break
+                                        }
+                                        if (abs(dy) >= dragSlop && abs(dy) >= abs(dx)) {
+                                            engaged = true
+                                            frozenDragHitBoxTopPx = startBoxTop
+                                            onScrubberDraggingChange(true)
+                                            updateFraction(startFraction + dy / maxTravel)
+                                            change.consume()
+                                        }
+                                    } else {
+                                        updateFraction(startFraction + dy / maxTravel)
                                         change.consume()
-                                        change = awaitPointerEvent().changes.first()
-                                    } while (change.pressed)
-                                } finally {
-                                    scrubberDragging = false
+                                    }
+                                }
+                            } finally {
+                                if (engaged) {
+                                    onScrubberDraggingChange(false)
                                     scrubScrollJob?.cancel()
-                                    val targetScrollPx = (scrubFraction * maxScrollPx).toInt()
+                                    val targetScrollPx = (scrubFraction() * maxScrollPx).toInt()
                                     var targetRow = rowOffsets.binarySearch(targetScrollPx)
                                     if (targetRow < 0) {
                                         targetRow = (-targetRow - 2).coerceIn(0, totalRows - 1)
@@ -1347,81 +1700,54 @@ internal fun PhotoGrid(
                                     val rowStart = rowOffsets[targetRow]
                                     val remainder = (targetScrollPx - rowStart).coerceAtLeast(0)
                                     val targetIndex = rowToItem[targetRow]
-                                    val offset = remainder
                                     scrubberScope.launch {
                                         if (isMosaic) {
-                                            mosaicListState.scrollToItem(targetIndex, offset)
+                                            mosaicListState.scrollToItem(targetIndex, remainder)
                                         } else {
-                                            gridState.scrollToItem(targetIndex, offset)
+                                            gridState.scrollToItem(targetIndex, remainder)
                                         }
                                     }
                                 }
                             }
                         }
-                ) {
-                    val inset = 16.dp.toPx()
-                    val thumbWidth = 5.dp.toPx()
-                    val thumbHeight = 48.dp.toPx()
-                    val maxTravel = (size.height - inset * 2 - thumbHeight).coerceAtLeast(0f)
-                    val thumbTop = inset + scrollFraction.coerceIn(0f, 1f) * maxTravel
-                    val thumbLeft = size.width - thumbWidth - 4.dp.toPx()
-
-                    if (scrubberDragging) {
-                        val trackWidth = 3.dp.toPx()
-                        val trackLeft = size.width - trackWidth - 5.dp.toPx()
-                        drawRoundRect(
-                            color = trackColor,
-                            topLeft = Offset(trackLeft, inset),
-                            size = Size(trackWidth, size.height - inset * 2),
-                            cornerRadius = CornerRadius(trackWidth / 2f, trackWidth / 2f)
-                        )
                     }
+            )
+        }
+    }
 
-                    drawRoundRect(
-                        color = thumbColor,
-                        topLeft = Offset(thumbLeft, thumbTop),
-                        size = Size(thumbWidth, thumbHeight),
-                        cornerRadius = CornerRadius(thumbWidth / 2f, thumbWidth / 2f)
-                    )
+    val bubbleVisible = scrubberDragging && showDateBubble && visibleDateState.value != null
+    AnimatedVisibility(
+        visible = bubbleVisible,
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(end = 42.dp, bottom = bottomPadding)
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val maxTravel = (constraints.maxHeight - insetPx * 2f - thumbHeightPx).coerceAtLeast(1f)
+                val thumbCenterY = insetPx + (thumbHeightPx / 2f) + (scrollFractionState.value.coerceIn(0f, 1f) * maxTravel)
+                val targetY = (thumbCenterY - placeable.height / 2f).coerceIn(
+                    insetPx,
+                    (constraints.maxHeight - insetPx - placeable.height).coerceAtLeast(insetPx)
+                ).roundToInt()
+                layout(placeable.width, placeable.height) {
+                    placeable.placeRelative(0, targetY)
                 }
-            }
-
-            AnimatedVisibility(
-                visible = scrubberDragging && showDateBubble && visibleDate != null,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 42.dp, bottom = bottomPadding)
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
-                        val insetPx = 16.dp.toPx()
-                        val thumbHeightPx = 48.dp.toPx()
-                        val maxTravel = (constraints.maxHeight - insetPx * 2 - thumbHeightPx).coerceAtLeast(1f)
-                        val thumbCenterY = insetPx + (thumbHeightPx / 2f) + (scrollFraction.coerceIn(0f, 1f) * maxTravel)
-                        val targetY = (thumbCenterY - placeable.height / 2f).coerceIn(
-                            insetPx,
-                            (constraints.maxHeight - insetPx - placeable.height).coerceAtLeast(insetPx)
-                        ).roundToInt()
-                        layout(placeable.width, placeable.height) {
-                            placeable.placeRelative(0, targetY)
-                        }
-                    },
-                enter = fadeIn(tween(120)) + scaleIn(tween(180), initialScale = .88f),
-                exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .9f)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    tonalElevation = 8.dp,
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = visibleDate?.let { formatTimelineLabel(it.timelineTimestamp(timelineDateSource)) } ?: "",
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            }
+            },
+        enter = fadeIn(tween(120)) + scaleIn(tween(180), initialScale = .88f),
+        exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .9f)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 8.dp,
+            color = MaterialTheme.colorScheme.primaryContainer
+        ) {
+            Text(
+                text = visibleDateState.value?.let { formatTimelineLabel(it.timelineTimestamp(timelineDateSource)) } ?: "",
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
         }
     }
 }

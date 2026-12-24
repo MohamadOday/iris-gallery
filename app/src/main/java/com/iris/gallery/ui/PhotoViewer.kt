@@ -162,6 +162,8 @@ import com.iris.gallery.decoder.MotionVideo
 import androidx.media3.common.Player
 import com.iris.gallery.data.PreferredEditor
 import com.iris.gallery.data.DeleteMode
+import com.iris.gallery.data.DeleteSessionState
+import com.iris.gallery.data.StorageAccess
 import com.iris.gallery.data.ViewerHeaderStyle
 import com.iris.gallery.data.SecureSharingMode
 import androidx.exifinterface.media.ExifInterface
@@ -490,6 +492,8 @@ internal fun PhotoViewer(
         activeMedia.id,
         activeMedia.uri,
         activeMedia.dateTaken,
+        activeMedia.dateModified,
+        activeMedia.sizeBytes,
         activeMedia.description,
         activeMedia.title,
     ) {
@@ -813,10 +817,14 @@ internal fun PhotoViewer(
             if (idx in images.indices) {
                 val media = images[idx]
                 if (!media.isVideo) {
+                    val preloadSize = viewerPreloadSize(context, media)
+                    val versionKey = "${media.dateModified}_${media.sizeBytes}_${media.width}x${media.height}_${media.orientation}"
                     val req = ImageRequest.Builder(context)
                         .data(media.uri)
-                        .size(viewerPreloadSize(context, media))
+                        .size(preloadSize)
                         .precision(Precision.INEXACT)
+                        .memoryCacheKey("viewer_preload_${media.uri}_${versionKey}_${preloadSize}")
+                        .diskCacheKey("viewer_preload_${media.uri}_${versionKey}_${preloadSize}")
                         .build()
                     imageLoader.enqueue(req)
                 }
@@ -1713,10 +1721,15 @@ internal fun PhotoViewer(
                         label = stringResource(R.string.action_delete),
                         modifier = Modifier.weight(1f),
                     ) {
-                        if (isLocked || isInTrash || current.pairedRaw != null || deleteMode == DeleteMode.ALWAYS_ASK || confirmDeleteSetting) {
+                        val canManageMediaNow = StorageAccess.canManageMedia(context)
+                        val mustConfirm = isLocked || isInTrash || current.pairedRaw != null
+                        val wantsConfirm = deleteMode == DeleteMode.ALWAYS_ASK || confirmDeleteSetting || canManageMediaNow
+                        if (mustConfirm || (wantsConfirm && !DeleteSessionState.skipDeleteConfirm)) {
                             confirmDelete = true
                         } else if (deleteMode == DeleteMode.PERMANENT) {
                             onDelete(listOf(current), true)
+                        } else if (deleteMode == DeleteMode.ALWAYS_ASK) {
+                            onDelete(listOf(current), DeleteSessionState.sessionPermanentChoice ?: false)
                         } else {
                             onDelete(listOf(current), false)
                         }
@@ -1984,7 +1997,11 @@ internal fun PhotoViewer(
                 },
             )
         } else {
+            val hasSilentDeleteNow = StorageAccess.hasSilentDeleteAccess(context)
             var deletePermanently by remember { mutableStateOf(isPermanentlyDeleting) }
+            var dontAskAgainThisSession by remember { mutableStateOf(false) }
+            val canSkipInSession = !isLocked && !isInTrash &&
+                (deleteMode == DeleteMode.ALWAYS_ASK || deletePermanently == isPermanentlyDeleting)
             AlertDialog(
                 onDismissRequest = { confirmDelete = false },
                 title = {
@@ -2003,23 +2020,53 @@ internal fun PhotoViewer(
                         Text(
                             if (isLocked) stringResource(R.string.delete_vault_desc)
                             else if (isPermanentlyDeleting || deletePermanently) stringResource(R.string.delete_permanent_desc)
+                            else if (hasSilentDeleteNow) stringResource(R.string.delete_trash_desc_silent)
                             else stringResource(R.string.delete_trash_desc)
                         )
                         if (!isPermanentlyDeleting) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { deletePermanently = !deletePermanently }
+                                    .clickable {
+                                        deletePermanently = !deletePermanently
+                                        if (deleteMode != DeleteMode.ALWAYS_ASK && deletePermanently != isPermanentlyDeleting) {
+                                            dontAskAgainThisSession = false
+                                        }
+                                    }
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Checkbox(
                                     checked = deletePermanently,
-                                    onCheckedChange = { deletePermanently = it }
+                                    onCheckedChange = {
+                                        deletePermanently = it
+                                        if (deleteMode != DeleteMode.ALWAYS_ASK && deletePermanently != isPermanentlyDeleting) {
+                                            dontAskAgainThisSession = false
+                                        }
+                                    }
                                 )
                                 Text(
                                     text = stringResource(R.string.delete_permanently_checkbox),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                        if (canSkipInSession) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { dontAskAgainThisSession = !dontAskAgainThisSession }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Checkbox(
+                                    checked = dontAskAgainThisSession,
+                                    onCheckedChange = { dontAskAgainThisSession = it }
+                                )
+                                Text(
+                                    text = stringResource(R.string.delete_dont_ask_session),
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
@@ -2029,7 +2076,14 @@ internal fun PhotoViewer(
                 confirmButton = {
                     TextButton(onClick = {
                         confirmDelete = false
-                        onDelete(current.withPairedFiles(), isPermanentlyDeleting || deletePermanently)
+                        val finalPermanent = isPermanentlyDeleting || deletePermanently
+                        if (canSkipInSession && dontAskAgainThisSession) {
+                            DeleteSessionState.skipDeleteConfirm = true
+                            if (deleteMode == DeleteMode.ALWAYS_ASK) {
+                                DeleteSessionState.sessionPermanentChoice = finalPermanent
+                            }
+                        }
+                        onDelete(current.withPairedFiles(), finalPermanent)
                     }) {
                         Text(
                             if (isPermanentlyDeleting || deletePermanently) stringResource(R.string.action_delete_permanently)
