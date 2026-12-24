@@ -1102,5 +1102,13 @@
     <string name="toast_vault_backup_imported_with_skipped">Przywrócono elementy sejfu: %1$d (pominięto duplikaty: %2$d)</string>
     <string name="toast_vault_backup_all_duplicates">Wszystkie elementy (%1$d) znajdują się już w Twoim sejfie</string>
     <string name="toast_vault_backup_import_failed">Nie udało się przywrócić kopii zapasowej sejfu</string>
-
+    <string name="settings_file_names_title">Pokaż nazwy plików</string>
+    <string name="settings_file_names_desc">Wyświetlaj nazwy plików pod każdym elementem w siatce multimediów</string>
+    <string name="settings_fast_scrollbar_title">Szybki pasek przewijania</string>
+    <string name="settings_fast_scrollbar_desc">Pokaż uchwyt paska przewijania na prawej krawędzi siatki zdjęć</string>
+    <string name="settings_manage_media_title">Uprawnienie do zarządzania multimediami</string>
+    <string name="settings_manage_media_desc_granted">Przyznano dostęp do zarządzania multimediami — usuwanie i przenoszenie do kosza pomija systemowe okna potwierdzenia Androida.</string>
+    <string name="settings_manage_media_desc_prompt">Zezwól aplikacji Iris na zarządzanie multimediami, aby usuwanie zdjęć pomijało monit systemowy Androida i korzystało z potwierdzenia w aplikacji.</string>
+    <string name="delete_dont_ask_session">Nie pytaj ponownie w tej sesji</string>
+    <string name="delete_trash_desc_silent">Przenieść do kosza? Możesz przywrócić element w ciągu 30 dni.</string>
 </resources>
