@@ -314,6 +314,35 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     fun addExcludedFolder(path: String) = libraryPreferences.addExcludedFolder(path)
     fun removeExcludedFolder(path: String) = libraryPreferences.removeExcludedFolder(path)
     fun setExcludedFolders(folders: Set<String>) = libraryPreferences.setExcludedFolders(folders)
+    fun setFolderFilterMode(mode: com.iris.gallery.data.FolderFilterMode) = libraryPreferences.setFolderFilterMode(mode)
+    fun addIncludedFolder(path: String) = libraryPreferences.addIncludedFolder(path)
+    fun removeIncludedFolder(path: String) = libraryPreferences.removeIncludedFolder(path)
+    fun setIncludedFolders(folders: Set<String>) = libraryPreferences.setIncludedFolders(folders)
+
+    suspend fun saveEditedVaultMedia(
+        source: MediaImage,
+        bytes: ByteArray,
+        extension: String,
+        mimeType: String,
+        exifTags: Map<String, String>,
+        overwrite: Boolean,
+    ): MediaImage? {
+        val saved = if (overwrite) {
+            vaultRepository.overwriteVaultItem(source, bytes, mimeType, exifTags)
+        } else {
+            vaultRepository.saveEditedCopyInVault(source, bytes, extension, mimeType, exifTags)
+        }
+        if (saved != null) {
+            ThumbnailCache.remove(source.id)
+            ThumbnailCache.remove(saved.id)
+            runCatching {
+                val app = getApplication<Application>()
+                coil3.SingletonImageLoader.get(app).memoryCache?.clear()
+                coil3.SingletonImageLoader.get(app).diskCache?.clear()
+            }
+        }
+        return saved
+    }
 
     fun refreshHiddenMedia() {
         viewModelScope.launch {
@@ -595,6 +624,15 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun renameMedia(item: MediaImage, newName: String, onResult: (MediaImage?) -> Unit = {}) {
         viewModelScope.launch {
+            val vaultDirPrefix = File(getApplication<Application>().filesDir, "vault").absolutePath
+            if (item.path.startsWith(vaultDirPrefix)) {
+                val updated = vaultRepository.renameVaultItem(item.id, newName)
+                if (updated != null) {
+                    ThumbnailCache.remove(item.id)
+                }
+                onResult(updated)
+                return@launch
+            }
             val updated = repository.renameMedia(item, newName)
             if (updated != null) {
                 _uiState.update { state ->

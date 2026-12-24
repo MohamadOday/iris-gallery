@@ -23,6 +23,19 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import com.iris.gallery.data.ALL_VIEWER_BOTTOM_ACTIONS
+import com.iris.gallery.data.DEFAULT_VIEWER_BOTTOM_ACTIONS
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -318,6 +331,8 @@ internal fun PhotoViewer(
     availableAlbums: List<MediaAlbum> = emptyList(),
     albumPickerSort: AlbumPickerSort = AlbumPickerSort.FOLLOW_ALBUMS,
     onSetAlbumPickerSort: (AlbumPickerSort) -> Unit = {},
+    viewerBottomActions: List<String> = DEFAULT_VIEWER_BOTTOM_ACTIONS,
+    onSaveViewerBottomActions: (List<String>) -> Unit = {},
     onToggleFavorite: (Long) -> Unit,
     onClose: () -> Unit,
     onPageChanged: (Long) -> Unit = {},
@@ -421,6 +436,7 @@ internal fun PhotoViewer(
     var zoomedImageId by remember { mutableStateOf<Long?>(null) }
     var viewerMenuExpanded by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showViewerBarCustomizer by remember { mutableStateOf(false) }
     var showWallpaperSheet by remember { mutableStateOf(false) }
     var viewerAlbumAction by remember { mutableStateOf<AlbumAction?>(null) }
     var showSecureSharingHintDialog by remember { mutableStateOf(false) }
@@ -1108,7 +1124,7 @@ internal fun PhotoViewer(
                 }
             }
             IconButton(onClick = { showInfo = true }) { Icon(Icons.Outlined.Info, stringResource(R.string.details_title), tint = Color.White) }
-            if (!isLocked && !isInTrash && current.id > 0) {
+            if (!isInTrash && (isLocked || current.id > 0)) {
                 Box {
                     IconButton(onClick = { viewerMenuExpanded = true }) {
                         Icon(Icons.Outlined.MoreVert, stringResource(R.string.action_more), tint = Color.White)
@@ -1117,22 +1133,24 @@ internal fun PhotoViewer(
                         expanded = viewerMenuExpanded,
                         onDismissRequest = { viewerMenuExpanded = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_move_to_album)) },
-                            leadingIcon = { Icon(Icons.Outlined.DriveFileMove, null) },
-                            onClick = {
-                                viewerMenuExpanded = false
-                                viewerAlbumAction = AlbumAction.MOVE
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_copy_to_album)) },
-                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
-                            onClick = {
-                                viewerMenuExpanded = false
-                                viewerAlbumAction = AlbumAction.COPY
-                            }
-                        )
+                        if (!isLocked) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_move_to_album)) },
+                                leadingIcon = { Icon(Icons.Outlined.DriveFileMove, null) },
+                                onClick = {
+                                    viewerMenuExpanded = false
+                                    viewerAlbumAction = AlbumAction.MOVE
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_copy_to_album)) },
+                                leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
+                                onClick = {
+                                    viewerMenuExpanded = false
+                                    viewerAlbumAction = AlbumAction.COPY
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_rename)) },
                             leadingIcon = { Icon(Icons.Outlined.Edit, null) },
@@ -1150,14 +1168,16 @@ internal fun PhotoViewer(
                                     copyImageToClipboard(context, activeMedia)
                                 }
                             )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.action_set_as_wallpaper)) },
-                                leadingIcon = { Icon(Icons.Outlined.Wallpaper, null) },
-                                onClick = {
-                                    viewerMenuExpanded = false
-                                    showWallpaperSheet = true
-                                }
-                            )
+                            if (!isLocked) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_set_as_wallpaper)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Wallpaper, null) },
+                                    onClick = {
+                                        viewerMenuExpanded = false
+                                        showWallpaperSheet = true
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_edit_builtin)) },
                                 leadingIcon = { Icon(Icons.Outlined.AutoFixHigh, null) },
@@ -1185,6 +1205,15 @@ internal fun PhotoViewer(
                                 }
                             )
                         }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_customize_viewer_bar)) },
+                            leadingIcon = { Icon(Icons.Outlined.Tune, null) },
+                            onClick = {
+                                viewerMenuExpanded = false
+                                showViewerBarCustomizer = true
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_delete_permanently), color = MaterialTheme.colorScheme.error) },
                             leadingIcon = { Icon(Icons.Outlined.DeleteForever, null, tint = MaterialTheme.colorScheme.error) },
@@ -1648,11 +1677,39 @@ internal fun PhotoViewer(
                   animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
                   label = "fav_scale"
               )
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
+              val visibleBottomActions = remember(viewerBottomActions, isLocked, current.id) {
+                  val base = viewerBottomActions.filter { it in ALL_VIEWER_BOTTOM_ACTIONS }.distinct()
+                      .ifEmpty { DEFAULT_VIEWER_BOTTOM_ACTIONS }
+                  base.filter { action ->
+                      when (action) {
+                          "share" -> true
+                          "favorite" -> !isLocked && current.id > 0
+                          "edit" -> true
+                          "move" -> !isLocked && current.id > 0
+                          "copy" -> !isLocked && current.id > 0
+                          "rename" -> isLocked || current.id > 0
+                          "lock" -> isLocked || current.id > 0
+                          "delete" -> true
+                          else -> false
+                      }
+                  }
+              }
+              val scrollableBar = !isInTrash && visibleBottomActions.size > 5
+              val barScrollState = rememberScrollState()
+              val barBgColor = MaterialTheme.colorScheme.surfaceContainerHigh
+              Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                  modifier = if (scrollableBar) {
+                      Modifier
+                          .fillMaxWidth()
+                          .horizontalScroll(barScrollState)
+                          .padding(start = 12.dp, end = 24.dp, top = 6.dp, bottom = 6.dp)
+                  } else {
+                      Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
+                  },
+                  horizontalArrangement = if (scrollableBar) Arrangement.spacedBy(2.dp) else Arrangement.SpaceEvenly,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
                 if (isInTrash) {
                     ViewerIconButton(
                         icon = Icons.Outlined.RestoreFromTrash,
@@ -1674,74 +1731,151 @@ internal fun PhotoViewer(
                         confirmDelete = true
                     }
                 } else {
-                    ViewerIconButton(
-                        icon = Icons.Outlined.Share,
-                        label = stringResource(R.string.action_share),
-                        showBadge = secureSharingMode != SecureSharingMode.OFF,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (!dismissedSecureSharingTip) {
-                            showSecureSharingHintDialog = true
-                        } else if (current.pairedRaw != null) {
-                            showPairedShareDialog = true
-                        } else {
-                            doShareList(listOf(activeMedia))
-                        }
-                    }
-                    if (current.id > 0) {
-                        ViewerIconButton(
-                            icon = if (isFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            label = if (isFav) stringResource(R.string.action_favorited) else stringResource(R.string.action_favorite),
-                            tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            scaleEffect = favScale,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            val pairedRawId = current.pairedRaw?.id
-                            if (isFav) {
-                                if (current.id in favorites) onToggleFavorite(current.id)
-                                if (pairedRawId != null && pairedRawId in favorites) onToggleFavorite(pairedRawId)
+                    visibleBottomActions.forEach { actionKey ->
+                        val itemMod = if (scrollableBar) Modifier.widthIn(min = 56.dp) else Modifier.weight(1f)
+                        when (actionKey) {
+                            "share" -> ViewerIconButton(
+                                icon = Icons.Outlined.Share,
+                                label = stringResource(R.string.action_share),
+                                showBadge = secureSharingMode != SecureSharingMode.OFF,
+                                modifier = itemMod,
+                            ) {
+                                if (!dismissedSecureSharingTip) {
+                                    showSecureSharingHintDialog = true
+                                } else if (current.pairedRaw != null) {
+                                    showPairedShareDialog = true
+                                } else {
+                                    doShareList(listOf(activeMedia))
+                                }
+                            }
+                            "favorite" -> ViewerIconButton(
+                                icon = if (isFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                label = if (isFav) stringResource(R.string.action_favorited) else stringResource(R.string.action_favorite),
+                                tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                scaleEffect = favScale,
+                                modifier = itemMod,
+                            ) {
+                                val pairedRawId = current.pairedRaw?.id
+                                if (isFav) {
+                                    if (current.id in favorites) onToggleFavorite(current.id)
+                                    if (pairedRawId != null && pairedRawId in favorites) onToggleFavorite(pairedRawId)
+                                } else {
+                                    onToggleFavorite(current.id)
+                                }
+                            }
+                            "edit" -> ViewerIconButton(
+                                icon = Icons.Outlined.AutoFixHigh,
+                                label = stringResource(R.string.action_edit),
+                                modifier = itemMod,
+                            ) {
+                                handleEditClick(activeMedia)
+                            }
+                            "move" -> ViewerIconButton(
+                                icon = Icons.Outlined.DriveFileMove,
+                                label = stringResource(R.string.action_move_to_album),
+                                modifier = itemMod,
+                            ) {
+                                viewerAlbumAction = AlbumAction.MOVE
+                            }
+                            "copy" -> ViewerIconButton(
+                                icon = Icons.Outlined.ContentCopy,
+                                label = stringResource(R.string.action_copy_to_album),
+                                modifier = itemMod,
+                            ) {
+                                viewerAlbumAction = AlbumAction.COPY
+                            }
+                            "rename" -> ViewerIconButton(
+                                icon = Icons.Outlined.Edit,
+                                label = stringResource(R.string.action_rename),
+                                modifier = itemMod,
+                            ) {
+                                showRenameDialog = true
+                            }
+                            "lock" -> if (isLocked) {
+                                ViewerIconButton(
+                                    icon = Icons.Outlined.LockOpen,
+                                    label = stringResource(R.string.action_unlock),
+                                    modifier = itemMod,
+                                ) { onUnlock(current.withPairedFiles()) }
                             } else {
-                                onToggleFavorite(current.id)
+                                ViewerIconButton(
+                                    icon = Icons.Outlined.Lock,
+                                    label = stringResource(R.string.action_lock),
+                                    modifier = itemMod,
+                                ) { onLock(current.withPairedFiles()) }
+                            }
+                            "delete" -> ViewerIconButton(
+                                icon = Icons.Outlined.DeleteOutline,
+                                label = stringResource(R.string.action_delete),
+                                modifier = itemMod,
+                            ) {
+                                val canManageMediaNow = StorageAccess.canManageMedia(context)
+                                val mustConfirm = isLocked || isInTrash || current.pairedRaw != null
+                                val wantsConfirm = deleteMode == DeleteMode.ALWAYS_ASK || confirmDeleteSetting || canManageMediaNow
+                                if (mustConfirm || (wantsConfirm && !DeleteSessionState.skipDeleteConfirm)) {
+                                    confirmDelete = true
+                                } else if (deleteMode == DeleteMode.PERMANENT) {
+                                    onDelete(listOf(current), true)
+                                } else if (deleteMode == DeleteMode.ALWAYS_ASK) {
+                                    onDelete(listOf(current), DeleteSessionState.sessionPermanentChoice ?: false)
+                                } else {
+                                    onDelete(listOf(current), false)
+                                }
                             }
                         }
                     }
-                    ViewerIconButton(
-                        icon = Icons.Outlined.Edit,
-                        label = stringResource(R.string.action_edit),
-                        modifier = Modifier.weight(1f),
+                }
+                }
+                if (scrollableBar && barScrollState.canScrollBackward) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(34.dp)
+                            .height(60.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(barBgColor.copy(alpha = 0.96f), barBgColor.copy(alpha = 0.65f), Color.Transparent)
+                                )
+                            )
+                            .clickable {
+                                coroutineScope.launch {
+                                    barScrollState.animateScrollTo((barScrollState.value - 200).coerceAtLeast(0))
+                                }
+                            },
+                        contentAlignment = Alignment.CenterStart,
                     ) {
-                        handleEditClick(activeMedia)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp).size(18.dp),
+                        )
                     }
-                    if (isLocked) {
-                        ViewerIconButton(
-                            icon = Icons.Outlined.LockOpen,
-                            label = stringResource(R.string.action_unlock),
-                            modifier = Modifier.weight(1f),
-                        ) { onUnlock(current.withPairedFiles()) }
-                    } else if (current.id > 0) {
-                        ViewerIconButton(
-                            icon = Icons.Outlined.Lock,
-                            label = stringResource(R.string.action_lock),
-                            modifier = Modifier.weight(1f),
-                        ) { onLock(current.withPairedFiles()) }
-                    }
-                    ViewerIconButton(
-                        icon = Icons.Outlined.DeleteOutline,
-                        label = stringResource(R.string.action_delete),
-                        modifier = Modifier.weight(1f),
+                }
+                if (scrollableBar && barScrollState.canScrollForward) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(34.dp)
+                            .height(60.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(Color.Transparent, barBgColor.copy(alpha = 0.65f), barBgColor.copy(alpha = 0.96f))
+                                )
+                            )
+                            .clickable {
+                                coroutineScope.launch {
+                                    barScrollState.animateScrollTo((barScrollState.value + 200).coerceAtMost(barScrollState.maxValue))
+                                }
+                            },
+                        contentAlignment = Alignment.CenterEnd,
                     ) {
-                        val canManageMediaNow = StorageAccess.canManageMedia(context)
-                        val mustConfirm = isLocked || isInTrash || current.pairedRaw != null
-                        val wantsConfirm = deleteMode == DeleteMode.ALWAYS_ASK || confirmDeleteSetting || canManageMediaNow
-                        if (mustConfirm || (wantsConfirm && !DeleteSessionState.skipDeleteConfirm)) {
-                            confirmDelete = true
-                        } else if (deleteMode == DeleteMode.PERMANENT) {
-                            onDelete(listOf(current), true)
-                        } else if (deleteMode == DeleteMode.ALWAYS_ASK) {
-                            onDelete(listOf(current), DeleteSessionState.sessionPermanentChoice ?: false)
-                        } else {
-                            onDelete(listOf(current), false)
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 4.dp).size(18.dp),
+                        )
                     }
                 }
               }
@@ -1897,6 +2031,13 @@ internal fun PhotoViewer(
         },
         onRename = onRename,
     )
+    if (showViewerBarCustomizer) {
+        ViewerBottomBarCustomizerSheet(
+            selectedActions = viewerBottomActions,
+            onSave = onSaveViewerBottomActions,
+            onDismiss = { showViewerBarCustomizer = false }
+        )
+    }
     if (showRenameDialog) {
         RenameFileDialog(
             currentName = activeMedia.name,
@@ -2458,6 +2599,182 @@ private fun ViewerIconButton(
                         .size(6.dp)
                         .background(badgeColor, CircleShape)
                 )
+            }
+        }
+    }
+}
+
+internal fun viewerBottomActionIcon(actionKey: String): androidx.compose.ui.graphics.vector.ImageVector = when (actionKey) {
+    "share" -> Icons.Outlined.Share
+    "favorite" -> Icons.Outlined.FavoriteBorder
+    "edit" -> Icons.Outlined.AutoFixHigh
+    "move" -> Icons.Outlined.DriveFileMove
+    "copy" -> Icons.Outlined.ContentCopy
+    "rename" -> Icons.Outlined.Edit
+    "lock" -> Icons.Outlined.Lock
+    "delete" -> Icons.Outlined.DeleteOutline
+    else -> Icons.Outlined.MoreVert
+}
+
+internal fun viewerBottomActionLabelRes(actionKey: String): Int = when (actionKey) {
+    "share" -> R.string.viewer_action_share
+    "favorite" -> R.string.viewer_action_favorite
+    "edit" -> R.string.viewer_action_edit
+    "move" -> R.string.viewer_action_move
+    "copy" -> R.string.viewer_action_copy
+    "rename" -> R.string.viewer_action_rename
+    "lock" -> R.string.viewer_action_lock
+    "delete" -> R.string.viewer_action_delete
+    else -> R.string.action_more
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ViewerBottomBarCustomizerSheet(
+    selectedActions: List<String>,
+    onSave: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val active = remember(selectedActions) {
+        selectedActions.filter { it in ALL_VIEWER_BOTTOM_ACTIONS }.distinct().ifEmpty { DEFAULT_VIEWER_BOTTOM_ACTIONS }
+    }
+    val inactive = remember(active) {
+        ALL_VIEWER_BOTTOM_ACTIONS.filterNot { it in active }
+    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.dialog_customize_viewer_bar_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { onSave(DEFAULT_VIEWER_BOTTOM_ACTIONS) }) {
+                    Text(stringResource(R.string.action_reset_defaults))
+                }
+            }
+            Text(
+                text = stringResource(R.string.dialog_customize_viewer_bar_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            androidx.compose.foundation.layout.Spacer(Modifier.height(4.dp))
+            active.forEachIndexed { index, actionKey ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = viewerBottomActionIcon(actionKey),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = stringResource(viewerBottomActionLabelRes(actionKey)),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                if (index > 0) {
+                                    val mutable = active.toMutableList()
+                                    val item = mutable.removeAt(index)
+                                    mutable.add(index - 1, item)
+                                    onSave(mutable)
+                                }
+                            },
+                            enabled = index > 0
+                        ) {
+                            Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = null)
+                        }
+                        IconButton(
+                            onClick = {
+                                if (index < active.lastIndex) {
+                                    val mutable = active.toMutableList()
+                                    val item = mutable.removeAt(index)
+                                    mutable.add(index + 1, item)
+                                    onSave(mutable)
+                                }
+                            },
+                            enabled = index < active.lastIndex
+                        ) {
+                            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null)
+                        }
+                        Switch(
+                            checked = true,
+                            enabled = active.size > 1,
+                            onCheckedChange = { checked ->
+                                if (!checked && active.size > 1) {
+                                    onSave(active.filterNot { it == actionKey })
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            if (inactive.isNotEmpty()) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                inactive.forEach { actionKey ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSave(active + actionKey) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = viewerBottomActionIcon(actionKey),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = stringResource(viewerBottomActionLabelRes(actionKey)),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = false,
+                                onCheckedChange = { checked ->
+                                    if (checked) {
+                                        onSave(active + actionKey)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
     }

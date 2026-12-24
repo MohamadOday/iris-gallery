@@ -20,6 +20,8 @@ enum class StartupTab(val pageIndex: Int) { MEDIA(0), ALBUMS(1), FAVORITES(2), L
 
 val DEFAULT_SELECTION_PILL_ACTIONS = listOf("share", "move", "favorite", "lock", "delete")
 val ALL_SELECTION_PILL_ACTIONS = listOf("share", "move", "copy", "favorite", "lock", "delete", "delete_permanent", "select_all")
+val DEFAULT_VIEWER_BOTTOM_ACTIONS = listOf("share", "favorite", "edit", "lock", "delete")
+val ALL_VIEWER_BOTTOM_ACTIONS = listOf("share", "favorite", "edit", "move", "copy", "rename", "lock", "delete")
 enum class PreferredEditor { ALWAYS_ASK, BUILT_IN, EXTERNAL }
 enum class DeleteMode { TRASH, PERMANENT, ALWAYS_ASK }
 enum class AlbumPickerSort { FOLLOW_ALBUMS, RECENT, NAME }
@@ -210,6 +212,7 @@ data class SettingsState(
     val navLabelMode: NavLabelMode = NavLabelMode.ALWAYS,
     val useFloatingSelectionToolbar: Boolean = false,
     val selectionPillActions: List<String> = DEFAULT_SELECTION_PILL_ACTIONS,
+    val viewerBottomActions: List<String> = DEFAULT_VIEWER_BOTTOM_ACTIONS,
     val albumPickerSort: AlbumPickerSort = AlbumPickerSort.FOLLOW_ALBUMS,
     val biometricLockEnabled: Boolean = true,
     val vaultHideFromStorage: Boolean = true,
@@ -351,6 +354,10 @@ class SettingsPreferences(context: Context) {
     fun setSelectionPillActions(actions: List<String>) = update {
         val valid = actions.filter { it in ALL_SELECTION_PILL_ACTIONS }.distinct()
         copy(selectionPillActions = if (valid.isEmpty()) DEFAULT_SELECTION_PILL_ACTIONS else valid)
+    }
+    fun setViewerBottomActions(actions: List<String>) = update {
+        val valid = actions.filter { it in ALL_VIEWER_BOTTOM_ACTIONS }.distinct()
+        copy(viewerBottomActions = if (valid.isEmpty()) DEFAULT_VIEWER_BOTTOM_ACTIONS else valid)
     }
     fun setAlbumPickerSort(sort: AlbumPickerSort) = update { copy(albumPickerSort = sort) }
     fun setBiometricLockEnabled(enabled: Boolean) = update { copy(biometricLockEnabled = enabled) }
@@ -681,6 +688,12 @@ class SettingsPreferences(context: Context) {
                 ?.distinct()
                 ?.takeIf { it.isNotEmpty() }
                 ?: DEFAULT_SELECTION_PILL_ACTIONS,
+            viewerBottomActions = prefs.getString("viewer_bottom_actions", null)
+                ?.split(',')
+                ?.filter { it in ALL_VIEWER_BOTTOM_ACTIONS }
+                ?.distinct()
+                ?.takeIf { it.isNotEmpty() }
+                ?: DEFAULT_VIEWER_BOTTOM_ACTIONS,
             albumPickerSort = runCatching { AlbumPickerSort.valueOf(prefs.getString("album_picker_sort", null).orEmpty()) }.getOrDefault(AlbumPickerSort.FOLLOW_ALBUMS),
             biometricLockEnabled = prefs.getBoolean("biometric_lock_enabled", true),
             vaultHideFromStorage = prefs.getBoolean("vault_hide_from_storage", true),
@@ -782,6 +795,7 @@ class SettingsPreferences(context: Context) {
             .putString("nav_label_mode", state.navLabelMode.name)
             .putBoolean("use_floating_selection_toolbar", state.useFloatingSelectionToolbar)
             .putString("selection_pill_actions", state.selectionPillActions.joinToString(","))
+            .putString("viewer_bottom_actions", state.viewerBottomActions.joinToString(","))
             .putString("album_picker_sort", state.albumPickerSort.name)
             .putBoolean("biometric_lock_enabled", state.biometricLockEnabled)
             .putBoolean("vault_hide_from_storage", state.vaultHideFromStorage)

@@ -670,7 +670,7 @@ internal fun GalleryApp(
                     }
                 )
             } else {
-                val visibleMedia = remember(state.images, hiddenMedia, settings.showHiddenItems, settings.groupRawJpegPairs, settings.timelineDateSource, requestedType, libraryState.lockedMedia, libraryState.excludedFolders) {
+                val unlockedDeviceMedia = remember(state.images, hiddenMedia, settings.showHiddenItems, requestedType, libraryState.lockedMedia) {
                     val merged = if (settings.showHiddenItems && hiddenMedia.isNotEmpty()) {
                         val existingPaths = state.images.mapTo(HashSet(state.images.size)) { it.path }
                         val extras = hiddenMedia.filter { it.path.isNotBlank() && it.path !in existingPaths }
@@ -684,8 +684,31 @@ internal fun GalleryApp(
                         requestedType?.startsWith("video/") == true -> merged.filter { it.isVideo }
                         else -> merged
                     }
-                    val filtered = requested.filterNot { it.id in libraryState.lockedMedia }
-                        .filterNot { img -> isPathExcluded(img.path, libraryState.excludedFolders) }
+                    requested.filterNot { it.id in libraryState.lockedMedia }
+                }
+                val allDeviceAlbums = remember(unlockedDeviceMedia, libraryState.albumCovers) {
+                    buildMediaAlbums(unlockedDeviceMedia, libraryState.albumCovers)
+                        .sortedWith { a, b -> com.iris.gallery.data.NaturalOrderComparator.compare(a.name, b.name) }
+                }
+                val visibleMedia = remember(
+                    unlockedDeviceMedia,
+                    settings.showHiddenItems,
+                    hiddenMedia,
+                    settings.groupRawJpegPairs,
+                    settings.timelineDateSource,
+                    requestedType,
+                    libraryState.folderFilterMode,
+                    libraryState.excludedFolders,
+                    libraryState.includedFolders,
+                ) {
+                    val filtered = unlockedDeviceMedia.filter { img ->
+                        shouldIncludeMediaPath(
+                            mediaPath = img.path,
+                            mode = libraryState.folderFilterMode,
+                            excludedFolders = libraryState.excludedFolders,
+                            includedFolders = libraryState.includedFolders,
+                        )
+                    }
                     val canGroupRawPairs = settings.groupRawJpegPairs &&
                         (requestedType == null || requestedType == "*/*" || requestedType == "image/*")
                     val grouped = if (canGroupRawPairs) com.iris.gallery.data.groupRawJpegPairs(filtered) else filtered
@@ -1035,8 +1058,16 @@ internal fun GalleryApp(
                             }
                         },
                         excludedFolders = libraryState.excludedFolders,
+                        includedFolders = libraryState.includedFolders,
+                        folderFilterMode = libraryState.folderFilterMode,
+                        allDeviceAlbums = allDeviceAlbums,
                         onAddExcludedFolder = viewModel::addExcludedFolder,
                         onRemoveExcludedFolder = viewModel::removeExcludedFolder,
+                        onSetFolderFilterMode = viewModel::setFolderFilterMode,
+                        onAddIncludedFolder = viewModel::addIncludedFolder,
+                        onRemoveIncludedFolder = viewModel::removeIncludedFolder,
+                        onSaveVaultEdit = viewModel::saveEditedVaultMedia,
+                        onSetLockedIds = viewModel::setLocked,
                         onRequestUnlock = {
                             if (!settings.biometricLockEnabled) {
                                 lockedAuthorized = true
@@ -1625,10 +1656,11 @@ internal fun GalleryApp(
                         onExportVaultBackup = viewModel::exportEncryptedVaultBackup,
                         onImportVaultBackup = viewModel::importEncryptedVaultBackup,
                         onRenameMedia = { media, newName, callback ->
+                            val isVaultFile = media.path.startsWith(File(context.filesDir, "vault").absolutePath)
                             viewModel.renameMedia(media, newName) { updated ->
                                 if (updated != null) {
                                     callback(updated)
-                                } else if (Build.VERSION.SDK_INT >= 30) {
+                                } else if (!isVaultFile && Build.VERSION.SDK_INT >= 30) {
                                     runCatching {
                                         pendingRename = Triple(media, newName, callback)
                                         val writeReq = MediaStore.createWriteRequest(

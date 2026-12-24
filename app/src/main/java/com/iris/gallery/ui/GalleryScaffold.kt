@@ -82,6 +82,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.VideoLibrary
@@ -441,8 +442,23 @@ internal fun GalleryScaffold(
     onImportVaultBackup: suspend (Uri, CharArray, (Int, Int) -> Unit) -> Result<com.iris.gallery.data.VaultBackupImportResult> = { _, _, _ -> Result.failure(IllegalStateException("Vault backup unavailable")) },
     onRenameMedia: (MediaImage, String, (MediaImage?) -> Unit) -> Unit = { _, _, _ -> },
     excludedFolders: Set<String> = emptySet(),
+    includedFolders: Set<String> = emptySet(),
+    folderFilterMode: com.iris.gallery.data.FolderFilterMode = com.iris.gallery.data.FolderFilterMode.BLACKLIST,
+    allDeviceAlbums: List<MediaAlbum> = emptyList(),
     onAddExcludedFolder: (String) -> Unit = {},
     onRemoveExcludedFolder: (String) -> Unit = {},
+    onSetFolderFilterMode: (com.iris.gallery.data.FolderFilterMode) -> Unit = {},
+    onAddIncludedFolder: (String) -> Unit = {},
+    onRemoveIncludedFolder: (String) -> Unit = {},
+    onSaveVaultEdit: (suspend (
+        source: MediaImage,
+        bytes: ByteArray,
+        extension: String,
+        mimeType: String,
+        exifTags: Map<String, String>,
+        overwrite: Boolean,
+    ) -> MediaImage?)? = null,
+    onSetLockedIds: (Collection<Long>, Boolean) -> Unit = { _, _ -> },
     initialMemories: Boolean,
     initialViewUri: Uri? = null,
     initialEditMode: Boolean = false,
@@ -1134,6 +1150,7 @@ internal fun GalleryScaffold(
     }
 
     var showSelectionPillCustomizer by remember { mutableStateOf(false) }
+    var showSelectionProperties by remember { mutableStateOf(false) }
     val useFloatingNavBar = isLandscape || settings.navBarStyle == NavBarStyle.FLOATING
     val showFloatingBar = useFloatingNavBar && selectedIds.isEmpty() && selectedId == null && editorImage == null && activeOverlayScreen == null && externalMedia == null
     val showSelectionPill = settings.useFloatingSelectionToolbar && selectedIds.isNotEmpty() && selectedId == null && editorImage == null && activeOverlayScreen == null && externalMedia == null
@@ -1460,6 +1477,11 @@ internal fun GalleryScaffold(
                                     Icon(Icons.Outlined.MoreVert, stringResource(R.string.action_more))
                                 }
                                 DropdownMenu(selectionMenuExpanded, onDismissRequest = { selectionMenuExpanded = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_properties)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                                        onClick = { selectionMenuExpanded = false; showSelectionProperties = true }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.action_select_all)) },
                                         leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
@@ -1792,10 +1814,12 @@ internal fun GalleryScaffold(
                                 ) {
                                     if (selectedLockedAlbum == null && vaultTab == 0) {
                                         listOf(
-                                            AlbumSort.NEWEST to R.string.sort_recent,
-                                            AlbumSort.OLDEST to R.string.sort_date_asc,
-                                            AlbumSort.NAME to R.string.sort_name,
-                                            AlbumSort.ITEM_COUNT to R.string.sort_size,
+                                            AlbumSort.NEWEST to R.string.sort_album_recent,
+                                            AlbumSort.OLDEST to R.string.sort_album_oldest,
+                                            AlbumSort.NAME to R.string.sort_album_name_asc,
+                                            AlbumSort.NAME_DESC to R.string.sort_album_name_desc,
+                                            AlbumSort.ITEM_COUNT to R.string.sort_album_count_desc,
+                                            AlbumSort.ITEM_COUNT_ASC to R.string.sort_album_count_asc,
                                         ).forEach { (sortOpt, labelRes) ->
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(labelRes)) },
@@ -2134,8 +2158,20 @@ internal fun GalleryScaffold(
                         val samplePath = album.images.firstOrNull { it.path.isNotBlank() }?.path.orEmpty()
                         val folderPath = if (samplePath.contains('/')) samplePath.substringBeforeLast('/') else ""
                         if (folderPath.isNotBlank()) {
-                            onAddExcludedFolder(folderPath)
-                            Toast.makeText(context, R.string.toast_folder_excluded, Toast.LENGTH_SHORT).show()
+                            if (folderFilterMode == com.iris.gallery.data.FolderFilterMode.WHITELIST) {
+                                val matchingEntry = includedFolders.firstOrNull {
+                                    it.trim().trimEnd('/').equals(folderPath.trimEnd('/'), ignoreCase = true)
+                                }
+                                if (matchingEntry != null) {
+                                    onRemoveIncludedFolder(matchingEntry)
+                                    Toast.makeText(context, R.string.toast_folder_unwhitelisted, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    showExcludedFoldersDialog = true
+                                }
+                            } else {
+                                onAddExcludedFolder(folderPath)
+                                Toast.makeText(context, R.string.toast_folder_excluded, Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                     onDeleteAlbum = { album -> pendingDeleteAlbum = album },
@@ -2452,6 +2488,7 @@ internal fun GalleryScaffold(
                             gridSpacing = settings.gridSpacing,
                             timelineDateFormat = settings.timelineDateFormat,
                             customTimelineDateFormat = settings.customTimelineDateFormat,
+                            secureSharingMode = settings.secureSharingMode,
                             favorites = favorites,
                             onOpenMedia = { media, folderMediaList ->
                                 viewerImages = folderMediaList
@@ -2753,6 +2790,14 @@ internal fun GalleryScaffold(
                                 expanded = selectionMenuExpanded,
                                 onDismissRequest = { selectionMenuExpanded = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_properties)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                                    onClick = {
+                                        selectionMenuExpanded = false
+                                        showSelectionProperties = true
+                                    }
+                                )
                                 if (destination == 1 && selectedAlbum != null && selectedIds.size == 1) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.action_set_album_cover)) },
@@ -2806,6 +2851,43 @@ internal fun GalleryScaffold(
         }
     }
 
+    if (showSelectionProperties && selectedIds.isNotEmpty()) {
+        val selectedForProps = remember(activeMedia, selectedIds) {
+            activeMedia.filter { it.id in selectedIds }
+        }
+        if (selectedForProps.size == 1) {
+            val single = selectedForProps.first()
+            PhotoDetailsSheet(
+                image = single,
+                pairedMedia = single.pairedRaw,
+                timelineDateFormat = settings.timelineDateFormat,
+                customTimelineDateFormat = settings.customTimelineDateFormat,
+                onDismiss = { showSelectionProperties = false },
+                onSave = { request ->
+                    onEditMetadata(single, request) { }
+                },
+                onRename = { media, newName ->
+                    onRenameMedia(media, newName) { updated ->
+                        if (updated != null) {
+                            Toast.makeText(context, context.getString(R.string.toast_rename_success, updated.name), Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, R.string.toast_rename_failed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            )
+        } else if (selectedForProps.size > 1) {
+            SelectionPropertiesSheet(
+                selectedMedia = selectedForProps,
+                timelineDateFormat = settings.timelineDateFormat,
+                customTimelineDateFormat = settings.customTimelineDateFormat,
+                onDismiss = { showSelectionProperties = false }
+            )
+        } else {
+            showSelectionProperties = false
+        }
+    }
+
     if (showSelectionPillCustomizer) {
         SelectionPillCustomizerSheet(
             selectedActions = settings.selectionPillActions,
@@ -2836,9 +2918,14 @@ internal fun GalleryScaffold(
     if (showExcludedFoldersDialog) {
         com.iris.gallery.ui.ExcludedFoldersDialog(
             excludedFolders = excludedFolders,
-            availableAlbums = availableAlbums,
+            includedFolders = includedFolders,
+            folderFilterMode = folderFilterMode,
+            availableAlbums = if (allDeviceAlbums.isNotEmpty()) allDeviceAlbums else availableAlbums,
             onRemoveExcludedFolder = onRemoveExcludedFolder,
             onAddExcludedFolder = onAddExcludedFolder,
+            onSetFolderFilterMode = onSetFolderFilterMode,
+            onAddIncludedFolder = onAddIncludedFolder,
+            onRemoveIncludedFolder = onRemoveIncludedFolder,
             onDismissRequest = { showExcludedFoldersDialog = false }
         )
     }
@@ -3381,6 +3468,8 @@ internal fun GalleryScaffold(
             onSetPreferredVideoEditor = { settingsPreferences.setPreferredVideoEditorComponent(it) },
             onSetLastUsedVideoEditorId = { settingsPreferences.setLastUsedVideoEditorId(it) },
             availableAlbums = availableAlbums,
+            viewerBottomActions = settings.viewerBottomActions,
+            onSaveViewerBottomActions = { settingsPreferences.setViewerBottomActions(it) },
             onToggleFavorite = { },
             onClose = {
                 if (!exitExternalViewerIfNeeded()) {
@@ -3538,6 +3627,8 @@ internal fun GalleryScaffold(
             availableAlbums = availableAlbums,
             albumPickerSort = settings.albumPickerSort,
             onSetAlbumPickerSort = { settingsPreferences.setAlbumPickerSort(it) },
+            viewerBottomActions = settings.viewerBottomActions,
+            onSaveViewerBottomActions = { settingsPreferences.setViewerBottomActions(it) },
             onToggleFavorite = onToggleFavorite,
             onClose = {
                 if (!exitExternalViewerIfNeeded()) {
@@ -3720,7 +3811,46 @@ internal fun GalleryScaffold(
                         }
                     }
                 },
+                onSaveVaultEdit = onSaveVaultEdit,
+                onSavedVault = { saved, overwritten, savedMedia ->
+                    val msg = if (!saved || savedMedia == null) {
+                        context.getString(R.string.toast_edited_failed)
+                    } else if (overwritten) {
+                        context.getString(R.string.toast_edited_overwritten_vault)
+                    } else {
+                        context.getString(R.string.toast_edited_saved_vault)
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    if (!saved || savedMedia == null) return@EditorScreen
+
+                    val returnId = editorReturnViewerId
+                    editorReturnViewerId = null
+                    editorReturnExternalMedia = null
+                    editorImage = null
+                    ThumbnailCache.remove(image.id)
+                    ThumbnailCache.remove(savedMedia.id)
+
+                    if (returnId != null) {
+                        val currentList = viewerImages
+                        if (overwritten) {
+                            viewerImages = currentList?.map { item ->
+                                if (item.id == savedMedia.id) savedMedia else item
+                            }
+                            selectedId = savedMedia.id
+                        } else {
+                            if (currentList != null && currentList.none { it.id == savedMedia.id }) {
+                                val origIdx = currentList.indexOfFirst { it.id == returnId }
+                                val updatedList = currentList.toMutableList()
+                                if (origIdx >= 0) updatedList.add(origIdx, savedMedia) else updatedList.add(0, savedMedia)
+                                viewerImages = updatedList
+                            }
+                            selectedId = savedMedia.id
+                        }
+                        viewerSessionId += 1
+                    }
+                },
                 onSaved = { saved, overwritten, savedUri ->
+                    val wasLegacyLocked = image.id in lockedIds
                     val msg = if (!saved) {
                         context.getString(R.string.toast_edited_failed)
                     } else if (overwritten) {
@@ -3750,6 +3880,9 @@ internal fun GalleryScaffold(
                             tabScope.launch {
                                 val loaded = onIngestSavedMedia(savedUri)
                                 if (loaded != null) {
+                                    if (!overwritten && wasLegacyLocked && loaded.id > 0L) {
+                                        onSetLockedIds(setOf(loaded.id), true)
+                                    }
                                     if (overwritten) {
                                         viewerImages = viewerImages?.map { item ->
                                             when {
@@ -3897,9 +4030,14 @@ internal fun GalleryScaffold(
                 settings = settings,
                 preferences = settingsPreferences,
                 excludedFolders = excludedFolders,
-                availableAlbums = availableAlbums,
+                includedFolders = includedFolders,
+                folderFilterMode = folderFilterMode,
+                availableAlbums = if (allDeviceAlbums.isNotEmpty()) allDeviceAlbums else availableAlbums,
                 onRemoveExcludedFolder = onRemoveExcludedFolder,
                 onAddExcludedFolder = onAddExcludedFolder,
+                onSetFolderFilterMode = onSetFolderFilterMode,
+                onAddIncludedFolder = onAddIncludedFolder,
+                onRemoveIncludedFolder = onRemoveIncludedFolder,
                 onOpenAbout = { activeOverlayScreen = "about" },
                 onRescanMedia = onRescanMedia,
                 onToggleShowHiddenItems = onToggleShowHiddenItems,

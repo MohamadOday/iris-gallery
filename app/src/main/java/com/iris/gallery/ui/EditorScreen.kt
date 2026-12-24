@@ -73,6 +73,7 @@ import androidx.compose.material.icons.outlined.CropRotate
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Exposure
@@ -271,9 +272,22 @@ private fun Modifier.fadingHorizontalEdges(
 fun EditorScreen(
     image: MediaImage,
     onClose: () -> Unit,
+    onSaveVaultEdit: (suspend (
+        source: MediaImage,
+        bytes: ByteArray,
+        extension: String,
+        mimeType: String,
+        exifTags: Map<String, String>,
+        overwrite: Boolean,
+    ) -> MediaImage?)? = null,
+    onSavedVault: ((saved: Boolean, overwritten: Boolean, savedMedia: MediaImage?) -> Unit)? = null,
     onSaved: (saved: Boolean, overwritten: Boolean, savedUri: android.net.Uri?) -> Unit
 ) {
     val context = LocalContext.current
+    val isVaultImage = remember(image.path) {
+        val vaultDirPrefix = java.io.File(context.filesDir, "vault").absolutePath
+        image.path.startsWith(vaultDirPrefix)
+    }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val scope = rememberCoroutineScope()
     val settingsPrefs = remember { SettingsPreferences(context) }
@@ -1006,6 +1020,7 @@ fun EditorScreen(
             selectedFormat = selectedExportFormat,
             originalFormat = originalExportFormat,
             overwriteOriginal = overwriteOriginal && !image.isRaw,
+            isVaultImage = isVaultImage,
             onToggleOverwrite = {
                 if (!image.isRaw) {
                     overwriteOriginal = it
@@ -1028,6 +1043,53 @@ fun EditorScreen(
                 val format = if (shouldOverwrite) originalExportFormat else selectedExportFormat
                 saving = true
                 scope.launch {
+                    if (isVaultImage && onSaveVaultEdit != null) {
+                        val tags = readEditorExifTags(context, image)
+                        val bytes = runCatching {
+                            renderEditedBitmapToBytes(
+                                context = context,
+                                image = image,
+                                rotation = rotation,
+                                flipH = flipHorizontal,
+                                flipV = flipVertical,
+                                straightenAngle = straightenAngle,
+                                perspectiveH = perspectiveH,
+                                perspectiveV = perspectiveV,
+                                filter = selectedFilter,
+                                filterIntensity = filterIntensity,
+                                adjustments = adjustments,
+                                crop = crop,
+                                requestedWidth = if (isCustomResized) resizeWidth.toIntOrNull() else null,
+                                requestedHeight = if (isCustomResized) resizeHeight.toIntOrNull() else null,
+                                strokes = strokes,
+                                textOverlays = textOverlays,
+                                targetMaxBytes = if (isCustomResized) targetMaxBytes else null,
+                                format = format
+                            )
+                        }.getOrElse {
+                            if (it is CancellationException) throw it
+                            null
+                        }
+                        if (bytes == null) {
+                            saving = false
+                            if (onSavedVault != null) onSavedVault(false, shouldOverwrite, null)
+                            else onSaved(false, shouldOverwrite, null)
+                            return@launch
+                        }
+                        val savedMedia = runCatching {
+                            onSaveVaultEdit(image, bytes, format.extension, format.mimeType, tags, shouldOverwrite)
+                        }.getOrElse {
+                            if (it is CancellationException) throw it
+                            null
+                        }
+                        saving = false
+                        if (onSavedVault != null) {
+                            onSavedVault(savedMedia != null, shouldOverwrite, savedMedia)
+                        } else {
+                            onSaved(savedMedia != null, shouldOverwrite, savedMedia?.uri)
+                        }
+                        return@launch
+                    }
                     if (shouldOverwrite) {
                         val tags = readEditorExifTags(context, image)
                         val bytes = runCatching {
@@ -2327,6 +2389,7 @@ private fun SaveAsDialog(
     selectedFormat: ExportFormat,
     originalFormat: ExportFormat,
     overwriteOriginal: Boolean,
+    isVaultImage: Boolean = false,
     onToggleOverwrite: (Boolean) -> Unit,
     onSelectFormat: (ExportFormat) -> Unit,
     onDismiss: () -> Unit,
@@ -2337,6 +2400,32 @@ private fun SaveAsDialog(
         title = { Text(stringResource(R.string.export_format_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isVaultImage) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.editor_vault_save_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (overwriteOriginal)

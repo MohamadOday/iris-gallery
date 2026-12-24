@@ -187,9 +187,14 @@ fun SettingsScreen(
     settings: SettingsState,
     preferences: SettingsPreferences,
     excludedFolders: Set<String> = emptySet(),
+    includedFolders: Set<String> = emptySet(),
+    folderFilterMode: com.iris.gallery.data.FolderFilterMode = com.iris.gallery.data.FolderFilterMode.BLACKLIST,
     availableAlbums: List<MediaAlbum> = emptyList(),
     onRemoveExcludedFolder: (String) -> Unit = {},
     onAddExcludedFolder: (String) -> Unit = {},
+    onSetFolderFilterMode: (com.iris.gallery.data.FolderFilterMode) -> Unit = {},
+    onAddIncludedFolder: (String) -> Unit = {},
+    onRemoveIncludedFolder: (String) -> Unit = {},
     onOpenAbout: () -> Unit = {},
     onRescanMedia: () -> Unit = {},
     onToggleShowHiddenItems: (Boolean) -> Unit = { preferences.setShowHiddenItems(it) },
@@ -213,6 +218,7 @@ fun SettingsScreen(
     var showExcludedFoldersDialog by remember { mutableStateOf(false) }
     var showSecureSharingDialog by remember { mutableStateOf(false) }
     var showSelectionPillCustomizer by remember { mutableStateOf(false) }
+    var showViewerBarCustomizer by remember { mutableStateOf(false) }
     var activeCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var isSearching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -595,11 +601,16 @@ fun SettingsScreen(
             stringResource(R.string.settings_vault_backup_import),
         )
         val rescanMediaLabel = stringResource(R.string.settings_rescan_media)
-        val excludedFoldersLabel = stringResource(R.string.excluded_folders_title)
+        val excludedFoldersLabel = stringResource(R.string.folder_filter_title)
         val clearCacheLabel = stringResource(R.string.settings_clear_cache)
         val resetAllLabel = stringResource(R.string.settings_reset_all)
         val showRescanMedia = storageSectionMatch || matches(rescanMediaLabel)
-        val showExcludedFoldersBtn = storageSectionMatch || matches(excludedFoldersLabel)
+        val showExcludedFoldersBtn = storageSectionMatch || matches(
+            excludedFoldersLabel,
+            stringResource(R.string.excluded_folders_title),
+            stringResource(R.string.folder_filter_mode_whitelist),
+            stringResource(R.string.folder_filter_mode_blacklist),
+        )
         val showClearCache = storageSectionMatch || matches(clearCacheLabel)
         val showResetAll = storageSectionMatch || matches(resetAllLabel)
 
@@ -610,7 +621,11 @@ fun SettingsScreen(
         val hasAnyAppearance = showThemeMode || showAmoled || showMaterialYou || showCustomAccents
         val hasAnyLayout = showGridLayout || showAnimateGifs || showGroupRawJpeg || showFastScrollbarSetting || showCornerStyle || showGridSpacing || showPhotosTileSize || showAlbumsTileSize
         val hasAnyBadges = showTimeline || showTimelineDateSource || showBadgeDuration || showBadgeFormats || showAlbumCount || showAlbumLabels || showFileNamesSetting
-        val hasAnyViewer = showViewerHeader || showAutoplay || showLoop || showVideoDoubleTap ||
+        val showViewerBottomBarSetting = viewerSectionMatch || matches(
+            stringResource(R.string.settings_viewer_bottom_bar_title),
+            stringResource(R.string.settings_viewer_bottom_bar_desc),
+        )
+        val hasAnyViewer = showViewerHeader || showViewerBottomBarSetting || showAutoplay || showLoop || showVideoDoubleTap ||
             showVideoGestures || showUserComments || showFilmstrip || showPinchRotate || showImageRotateBtn || showMultiStageZoom
         val hasAnyNavBehavior = showNavTabs || showTiltNavIcons || showNavBarStyle || showNavLabelMode ||
             showSelectionPillSetting || showAlbumFilters || showGlobalAlbumSearch || showHiddenItemsToggle ||
@@ -1611,6 +1626,14 @@ fun SettingsScreen(
 
         item {
             val viewerBlocks = buildList<@Composable () -> Unit> {
+                if (showViewerBottomBarSetting) {
+                    add {
+                        ViewerBottomBarSettingsRow(
+                            selectedCount = settings.viewerBottomActions.size,
+                            onClick = { showViewerBarCustomizer = true },
+                        )
+                    }
+                }
                 if (showViewerHeader) {
                     add {
                         Row(
@@ -2452,6 +2475,14 @@ fun SettingsScreen(
         )
     }
 
+    if (showViewerBarCustomizer) {
+        ViewerBottomBarCustomizerSheet(
+            selectedActions = settings.viewerBottomActions,
+            onSave = { preferences.setViewerBottomActions(it) },
+            onDismiss = { showViewerBarCustomizer = false }
+        )
+    }
+
     if (showSetPinDialog) {
         PinSetupBottomSheet(
             onDismiss = { showSetPinDialog = false },
@@ -2690,9 +2721,14 @@ fun SettingsScreen(
     if (showExcludedFoldersDialog) {
         ExcludedFoldersDialog(
             excludedFolders = excludedFolders,
+            includedFolders = includedFolders,
+            folderFilterMode = folderFilterMode,
             availableAlbums = availableAlbums,
             onRemoveExcludedFolder = onRemoveExcludedFolder,
             onAddExcludedFolder = onAddExcludedFolder,
+            onSetFolderFilterMode = onSetFolderFilterMode,
+            onAddIncludedFolder = onAddIncludedFolder,
+            onRemoveIncludedFolder = onRemoveIncludedFolder,
             onDismissRequest = { showExcludedFoldersDialog = false }
         )
     }
@@ -2732,16 +2768,86 @@ private fun getPathFromTreeUri(uri: Uri): String? {
 }
 
 @Composable
+private fun ViewerBottomBarSettingsRow(
+    selectedCount: Int,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.Tune,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    stringResource(R.string.settings_viewer_bottom_bar_title),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Text(
+                stringResource(R.string.settings_viewer_bottom_bar_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer
+        ) {
+            Text(
+                text = "$selectedCount/${com.iris.gallery.data.ALL_VIEWER_BOTTOM_ACTIONS.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            Icons.AutoMirrored.Outlined.ArrowForwardIos,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
 fun ExcludedFoldersDialog(
     excludedFolders: Set<String>,
+    includedFolders: Set<String> = emptySet(),
+    folderFilterMode: com.iris.gallery.data.FolderFilterMode = com.iris.gallery.data.FolderFilterMode.BLACKLIST,
     availableAlbums: List<MediaAlbum> = emptyList(),
     onRemoveExcludedFolder: (String) -> Unit,
     onAddExcludedFolder: (String) -> Unit = {},
+    onSetFolderFilterMode: (com.iris.gallery.data.FolderFilterMode) -> Unit = {},
+    onAddIncludedFolder: (String) -> Unit = {},
+    onRemoveIncludedFolder: (String) -> Unit = {},
     onDismissRequest: () -> Unit,
 ) {
     val context = LocalContext.current
     var showChooserDialog by remember { mutableStateOf(false) }
     var showAlbumPickerDialog by remember { mutableStateOf(false) }
+    val isWhitelist = folderFilterMode == com.iris.gallery.data.FolderFilterMode.WHITELIST
+    val activeFolders = if (isWhitelist) includedFolders else excludedFolders
 
     val openDocumentTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -2750,11 +2856,20 @@ fun ExcludedFoldersDialog(
             val resolved = getPathFromTreeUri(uri)
             if (resolved != null && resolved.isNotBlank()) {
                 val clean = resolved.trimEnd('/')
-                if (clean in excludedFolders) {
-                    Toast.makeText(context, R.string.dialog_folder_already_excluded, Toast.LENGTH_SHORT).show()
+                if (clean in activeFolders) {
+                    Toast.makeText(
+                        context,
+                        if (isWhitelist) R.string.dialog_folder_already_whitelisted else R.string.dialog_folder_already_excluded,
+                        Toast.LENGTH_SHORT
+                    ).show()
                 } else {
-                    onAddExcludedFolder(clean)
-                    Toast.makeText(context, R.string.toast_folder_excluded, Toast.LENGTH_SHORT).show()
+                    if (isWhitelist) {
+                        onAddIncludedFolder(clean)
+                        Toast.makeText(context, R.string.toast_folder_whitelisted, Toast.LENGTH_SHORT).show()
+                    } else {
+                        onAddExcludedFolder(clean)
+                        Toast.makeText(context, R.string.toast_folder_excluded, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -2762,30 +2877,88 @@ fun ExcludedFoldersDialog(
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        title = { Text(stringResource(R.string.excluded_folders_title)) },
+        title = { Text(stringResource(R.string.folder_filter_title)) },
         text = {
-            if (excludedFolders.isEmpty()) {
-                Text(stringResource(R.string.no_excluded_folders), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(excludedFolders.toList()) { folderPath ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(folderPath.substringAfterLast('/'), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(folderPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            IconButton(onClick = {
-                                onRemoveExcludedFolder(folderPath)
-                                Toast.makeText(context, R.string.toast_folder_unexcluded, Toast.LENGTH_SHORT).show()
-                            }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                    FilterChip(
+                        modifier = Modifier.weight(1f),
+                        selected = !isWhitelist,
+                        onClick = { onSetFolderFilterMode(com.iris.gallery.data.FolderFilterMode.BLACKLIST) },
+                        label = {
+                            Text(
+                                stringResource(R.string.folder_filter_mode_blacklist),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    )
+                    FilterChip(
+                        modifier = Modifier.weight(1f),
+                        selected = isWhitelist,
+                        onClick = { onSetFolderFilterMode(com.iris.gallery.data.FolderFilterMode.WHITELIST) },
+                        label = {
+                            Text(
+                                stringResource(R.string.folder_filter_mode_whitelist),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    )
+                }
+                Text(
+                    text = stringResource(
+                        if (isWhitelist) R.string.folder_filter_whitelist_hint
+                        else R.string.folder_filter_blacklist_hint
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                if (activeFolders.isEmpty()) {
+                    Text(
+                        stringResource(
+                            if (isWhitelist) R.string.no_whitelisted_folders
+                            else R.string.no_excluded_folders
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                    ) {
+                        items(activeFolders.sorted()) { folderPath ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(folderPath.substringAfterLast('/'), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(folderPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = {
+                                    if (isWhitelist) {
+                                        onRemoveIncludedFolder(folderPath)
+                                        Toast.makeText(context, R.string.toast_folder_unwhitelisted, Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        onRemoveExcludedFolder(folderPath)
+                                        Toast.makeText(context, R.string.toast_folder_unexcluded, Toast.LENGTH_SHORT).show()
+                                    }
+                                }) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }
@@ -2796,7 +2969,7 @@ fun ExcludedFoldersDialog(
             TextButton(onClick = { showChooserDialog = true }) {
                 Icon(Icons.Outlined.Add, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.action_add_excluded_folder))
+                Text(stringResource(if (isWhitelist) R.string.action_add_whitelisted_folder else R.string.action_add_excluded_folder))
             }
         },
         confirmButton = {
@@ -2809,7 +2982,14 @@ fun ExcludedFoldersDialog(
     if (showChooserDialog) {
         AlertDialog(
             onDismissRequest = { showChooserDialog = false },
-            title = { Text(stringResource(R.string.dialog_add_excluded_folder_title)) },
+            title = {
+                Text(
+                    stringResource(
+                        if (isWhitelist) R.string.dialog_add_whitelisted_folder_title
+                        else R.string.dialog_add_excluded_folder_title
+                    )
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Card(
@@ -2835,12 +3015,18 @@ fun ExcludedFoldersDialog(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    stringResource(R.string.exclude_option_choose_album),
+                                    stringResource(
+                                        if (isWhitelist) R.string.whitelist_option_choose_album
+                                        else R.string.exclude_option_choose_album
+                                    ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    stringResource(R.string.exclude_option_choose_album_desc),
+                                    stringResource(
+                                        if (isWhitelist) R.string.whitelist_option_choose_album_desc
+                                        else R.string.exclude_option_choose_album_desc
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2884,7 +3070,10 @@ fun ExcludedFoldersDialog(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    stringResource(R.string.exclude_option_system_picker_desc),
+                                    stringResource(
+                                        if (isWhitelist) R.string.whitelist_option_system_picker_desc
+                                        else R.string.exclude_option_system_picker_desc
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2905,7 +3094,14 @@ fun ExcludedFoldersDialog(
     if (showAlbumPickerDialog) {
         AlertDialog(
             onDismissRequest = { showAlbumPickerDialog = false },
-            title = { Text(stringResource(R.string.dialog_choose_album_to_exclude_title)) },
+            title = {
+                Text(
+                    stringResource(
+                        if (isWhitelist) R.string.dialog_choose_album_to_whitelist_title
+                        else R.string.dialog_choose_album_to_exclude_title
+                    )
+                )
+            },
             text = {
                 if (availableAlbums.isEmpty()) {
                     Text(
@@ -2924,25 +3120,30 @@ fun ExcludedFoldersDialog(
                                     ?: File(album.cover.path).parent
                                     ?: ""
                             }
-                            val isAlreadyExcluded = remember(folderPath, excludedFolders) {
-                                folderPath.isNotBlank() && folderPath in excludedFolders
+                            val isAlreadyInList = remember(folderPath, activeFolders) {
+                                folderPath.isNotBlank() && folderPath in activeFolders
                             }
 
                             Card(
                                 shape = RoundedCornerShape(12.dp),
                                 colors = CardDefaults.cardColors(
-                                    containerColor = if (isAlreadyExcluded)
+                                    containerColor = if (isAlreadyInList)
                                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
                                     else
                                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(enabled = !isAlreadyExcluded) {
+                                    .clickable(enabled = !isAlreadyInList) {
                                         if (folderPath.isNotBlank()) {
                                             val clean = folderPath.trimEnd('/')
-                                            onAddExcludedFolder(clean)
-                                            Toast.makeText(context, R.string.toast_folder_excluded, Toast.LENGTH_SHORT).show()
+                                            if (isWhitelist) {
+                                                onAddIncludedFolder(clean)
+                                                Toast.makeText(context, R.string.toast_folder_whitelisted, Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                onAddExcludedFolder(clean)
+                                                Toast.makeText(context, R.string.toast_folder_excluded, Toast.LENGTH_SHORT).show()
+                                            }
                                             showAlbumPickerDialog = false
                                         }
                                     }
@@ -2967,14 +3168,17 @@ fun ExcludedFoldersDialog(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = if (isAlreadyExcluded) {
-                                                stringResource(R.string.dialog_folder_already_excluded)
+                                            text = if (isAlreadyInList) {
+                                                stringResource(
+                                                    if (isWhitelist) R.string.dialog_folder_already_whitelisted
+                                                    else R.string.dialog_folder_already_excluded
+                                                )
                                             } else {
                                                 "${album.images.size} items • $folderPath"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = if (isAlreadyExcluded)
-                                                MaterialTheme.colorScheme.error
+                                            color = if (isAlreadyInList)
+                                                MaterialTheme.colorScheme.primary
                                             else
                                                 MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,

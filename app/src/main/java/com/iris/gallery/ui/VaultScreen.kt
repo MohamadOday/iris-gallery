@@ -94,7 +94,9 @@ internal fun buildVaultAlbums(
         AlbumSort.NEWEST, AlbumSort.CUSTOM -> albums.sortedByDescending { it.cover.timelineTimestamp(dateSource) }
         AlbumSort.OLDEST -> albums.sortedBy { it.cover.timelineTimestamp(dateSource) }
         AlbumSort.NAME -> albums.sortedWith { a, b -> NaturalOrderComparator.compare(a.name, b.name) }
+        AlbumSort.NAME_DESC -> albums.sortedWith { a, b -> NaturalOrderComparator.compare(b.name, a.name) }
         AlbumSort.ITEM_COUNT -> albums.sortedWith(compareByDescending<MediaAlbum> { it.images.size }.thenBy { it.name.lowercase() })
+        AlbumSort.ITEM_COUNT_ASC -> albums.sortedWith(compareBy<MediaAlbum> { it.images.size }.thenBy { it.name.lowercase() })
     }
 }
 
