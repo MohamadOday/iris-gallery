@@ -202,6 +202,8 @@ object BackupManager {
         put("showMediaFormatBadge", s.showMediaFormatBadge)
         put("showAlbumCount", s.showAlbumCount)
         put("showAlbumLabels", s.showAlbumLabels)
+        put("showFileNames", s.showFileNames)
+        put("showFastScrollbar", s.showFastScrollbar)
         put("autoPlayVideo", s.autoPlayVideo)
         put("loopVideo", s.loopVideo)
         put("videoDoubleTapToZoom", s.videoDoubleTapToZoom)
@@ -229,6 +231,7 @@ object BackupManager {
         put("navLabelMode", s.navLabelMode.name)
         put("useFloatingSelectionToolbar", s.useFloatingSelectionToolbar)
         put("selectionPillActions", JSONArray(s.selectionPillActions))
+        put("viewerBottomActions", JSONArray(s.viewerBottomActions))
         put("albumPickerSort", s.albumPickerSort.name)
         put("biometricLockEnabled", s.biometricLockEnabled)
         put("vaultHideFromStorage", s.vaultHideFromStorage)
@@ -274,6 +277,16 @@ object BackupManager {
             }.distinct()
         }.orEmpty()
         val pillActions = if (rawPillActions.isEmpty()) DEFAULT_SELECTION_PILL_ACTIONS else rawPillActions
+
+        val rawViewerActions = obj.optJSONArray("viewerBottomActions")?.let { arr ->
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i)
+                    if (value in ALL_VIEWER_BOTTOM_ACTIONS) add(value)
+                }
+            }.distinct()
+        }.orEmpty()
+        val viewerActions = if (rawViewerActions.isEmpty()) DEFAULT_VIEWER_BOTTOM_ACTIONS else rawViewerActions
 
         var showMediaTab = obj.optBoolean("showMediaTab", defaults.showMediaTab)
         val showAlbumsTab = obj.optBoolean("showAlbumsTab", defaults.showAlbumsTab)
@@ -330,6 +343,8 @@ object BackupManager {
             showMediaFormatBadge = obj.optBoolean("showMediaFormatBadge", defaults.showMediaFormatBadge),
             showAlbumCount = obj.optBoolean("showAlbumCount", defaults.showAlbumCount),
             showAlbumLabels = obj.optBoolean("showAlbumLabels", defaults.showAlbumLabels),
+            showFileNames = obj.optBoolean("showFileNames", defaults.showFileNames),
+            showFastScrollbar = obj.optBoolean("showFastScrollbar", defaults.showFastScrollbar),
             autoPlayVideo = obj.optBoolean("autoPlayVideo", defaults.autoPlayVideo),
             loopVideo = obj.optBoolean("loopVideo", defaults.loopVideo),
             videoDoubleTapToZoom = obj.optBoolean("videoDoubleTapToZoom", defaults.videoDoubleTapToZoom),
@@ -357,6 +372,7 @@ object BackupManager {
             navLabelMode = parseEnum(obj.optString("navLabelMode"), defaults.navLabelMode),
             useFloatingSelectionToolbar = obj.optBoolean("useFloatingSelectionToolbar", defaults.useFloatingSelectionToolbar),
             selectionPillActions = pillActions,
+            viewerBottomActions = viewerActions,
             albumPickerSort = parseEnum(obj.optString("albumPickerSort"), defaults.albumPickerSort),
             biometricLockEnabled = obj.optBoolean("biometricLockEnabled", defaults.biometricLockEnabled),
             vaultHideFromStorage = obj.optBoolean("vaultHideFromStorage", defaults.vaultHideFromStorage),
@@ -391,6 +407,8 @@ object BackupManager {
         put("vaultAlbumSort", library.vaultAlbumSort.name)
         put("vaultMediaSort", library.vaultMediaSort.name)
         put("excludedFolders", JSONArray(library.excludedFolders.sorted()))
+        put("includedFolders", JSONArray(library.includedFolders.sorted()))
+        put("folderFilterMode", library.folderFilterMode.name)
         put("pinnedAlbums", serializeAlbumRefs(library.pinnedAlbums, albumsById))
         put("albumOrder", serializeAlbumRefs(library.albumOrder, albumsById))
 
@@ -479,6 +497,17 @@ object BackupManager {
             }
         } ?: emptySet()
 
+        val includedFolders = obj.optJSONArray("includedFolders")?.let { arr ->
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val clean = arr.optString(i).trim().removeSuffix("/")
+                    if (clean.isNotBlank()) add(clean)
+                }
+            }
+        } ?: emptySet()
+
+        val folderFilterMode = parseEnum(obj.optString("folderFilterMode"), FolderFilterMode.BLACKLIST)
+
         val pinnedAlbums = obj.optJSONArray("pinnedAlbums")?.let { arr ->
             parseAlbumRefIds(arr, albumResolver).toSet()
         } ?: emptySet()
@@ -564,6 +593,8 @@ object BackupManager {
             albumMediaSort = parseEnum(obj.optString("albumMediaSort"), MediaSort.DATE_DESC),
             albumMediaSortOverrides = sortOverrides,
             excludedFolders = excludedFolders,
+            includedFolders = includedFolders,
+            folderFilterMode = folderFilterMode,
             albumGroups = albumGroups,
             vaultAlbumSort = parseEnum(obj.optString("vaultAlbumSort"), AlbumSort.NEWEST),
             vaultMediaSort = parseEnum(obj.optString("vaultMediaSort"), MediaSort.DATE_DESC),

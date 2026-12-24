@@ -20,6 +20,8 @@ enum class StartupTab(val pageIndex: Int) { MEDIA(0), ALBUMS(1), FAVORITES(2), L
 
 val DEFAULT_SELECTION_PILL_ACTIONS = listOf("share", "move", "favorite", "lock", "delete")
 val ALL_SELECTION_PILL_ACTIONS = listOf("share", "move", "copy", "favorite", "lock", "delete", "delete_permanent", "select_all")
+val DEFAULT_VIEWER_BOTTOM_ACTIONS = listOf("share", "favorite", "edit", "lock", "delete")
+val ALL_VIEWER_BOTTOM_ACTIONS = listOf("share", "favorite", "edit", "move", "copy", "rename", "lock", "delete")
 enum class PreferredEditor { ALWAYS_ASK, BUILT_IN, EXTERNAL }
 enum class DeleteMode { TRASH, PERMANENT, ALWAYS_ASK }
 enum class AlbumPickerSort { FOLLOW_ALBUMS, RECENT, NAME }
@@ -180,6 +182,8 @@ data class SettingsState(
     val showMediaFormatBadge: Boolean = true,
     val showAlbumCount: Boolean = true,
     val showAlbumLabels: Boolean = true,
+    val showFileNames: Boolean = false,
+    val showFastScrollbar: Boolean = true,
     val autoPlayVideo: Boolean = true,
     val loopVideo: Boolean = true,
     val videoDoubleTapToZoom: Boolean = false,
@@ -209,6 +213,7 @@ data class SettingsState(
     val navLabelMode: NavLabelMode = NavLabelMode.ALWAYS,
     val useFloatingSelectionToolbar: Boolean = false,
     val selectionPillActions: List<String> = DEFAULT_SELECTION_PILL_ACTIONS,
+    val viewerBottomActions: List<String> = DEFAULT_VIEWER_BOTTOM_ACTIONS,
     val albumPickerSort: AlbumPickerSort = AlbumPickerSort.FOLLOW_ALBUMS,
     val biometricLockEnabled: Boolean = true,
     val vaultHideFromStorage: Boolean = true,
@@ -300,6 +305,8 @@ class SettingsPreferences(context: Context) {
     fun setShowMediaFormatBadge(show: Boolean) = update { copy(showMediaFormatBadge = show) }
     fun setShowAlbumCount(show: Boolean) = update { copy(showAlbumCount = show) }
     fun setShowAlbumLabels(show: Boolean) = update { copy(showAlbumLabels = show) }
+    fun setShowFileNames(show: Boolean) = update { copy(showFileNames = show) }
+    fun setShowFastScrollbar(show: Boolean) = update { copy(showFastScrollbar = show) }
     fun setAutoPlayVideo(autoPlay: Boolean) = update { copy(autoPlayVideo = autoPlay) }
     fun setLoopVideo(loop: Boolean) = update { copy(loopVideo = loop) }
     fun setVideoDoubleTapToZoom(enabled: Boolean) = update { copy(videoDoubleTapToZoom = enabled) }
@@ -350,13 +357,23 @@ class SettingsPreferences(context: Context) {
         val valid = actions.filter { it in ALL_SELECTION_PILL_ACTIONS }.distinct()
         copy(selectionPillActions = if (valid.isEmpty()) DEFAULT_SELECTION_PILL_ACTIONS else valid)
     }
+    fun setViewerBottomActions(actions: List<String>) = update {
+        val valid = actions.filter { it in ALL_VIEWER_BOTTOM_ACTIONS }.distinct()
+        copy(viewerBottomActions = if (valid.isEmpty()) DEFAULT_VIEWER_BOTTOM_ACTIONS else valid)
+    }
     fun setAlbumPickerSort(sort: AlbumPickerSort) = update { copy(albumPickerSort = sort) }
     fun setBiometricLockEnabled(enabled: Boolean) = update { copy(biometricLockEnabled = enabled) }
     fun setVaultHideFromStorage(enabled: Boolean) = update { copy(vaultHideFromStorage = enabled) }
     fun setAppLockEnabled(enabled: Boolean) = update { copy(appLockEnabled = enabled) }
     fun setAppLockBiometricsEnabled(enabled: Boolean) = update { copy(appLockBiometricsEnabled = enabled) }
-    fun setConfirmDelete(enabled: Boolean) = update { copy(confirmDelete = enabled) }
-    fun setDeleteMode(mode: DeleteMode) = update { copy(deleteMode = mode) }
+    fun setConfirmDelete(enabled: Boolean) {
+        DeleteSessionState.reset()
+        update { copy(confirmDelete = enabled) }
+    }
+    fun setDeleteMode(mode: DeleteMode) {
+        DeleteSessionState.reset()
+        update { copy(deleteMode = mode) }
+    }
     fun setUseSystemTrash(enabled: Boolean) = update { copy(useSystemTrash = enabled) }
     fun setVideoMuted(muted: Boolean) = update { copy(videoMuted = muted) }
     fun setPreferredEditor(editor: PreferredEditor) = update {
@@ -634,6 +651,8 @@ class SettingsPreferences(context: Context) {
             showMediaFormatBadge = prefs.getBoolean("show_media_format_badge", true),
             showAlbumCount = prefs.getBoolean("show_album_count", true),
             showAlbumLabels = prefs.getBoolean("show_album_labels", true),
+            showFileNames = prefs.getBoolean("show_file_names", false),
+            showFastScrollbar = prefs.getBoolean("show_fast_scrollbar", true),
             autoPlayVideo = prefs.getBoolean("auto_play_video", true),
             loopVideo = prefs.getBoolean("loop_video", true),
             videoDoubleTapToZoom = prefs.getBoolean("video_double_tap_to_zoom", false),
@@ -672,6 +691,12 @@ class SettingsPreferences(context: Context) {
                 ?.distinct()
                 ?.takeIf { it.isNotEmpty() }
                 ?: DEFAULT_SELECTION_PILL_ACTIONS,
+            viewerBottomActions = prefs.getString("viewer_bottom_actions", null)
+                ?.split(',')
+                ?.filter { it in ALL_VIEWER_BOTTOM_ACTIONS }
+                ?.distinct()
+                ?.takeIf { it.isNotEmpty() }
+                ?: DEFAULT_VIEWER_BOTTOM_ACTIONS,
             albumPickerSort = runCatching { AlbumPickerSort.valueOf(prefs.getString("album_picker_sort", null).orEmpty()) }.getOrDefault(AlbumPickerSort.FOLLOW_ALBUMS),
             biometricLockEnabled = prefs.getBoolean("biometric_lock_enabled", true),
             vaultHideFromStorage = prefs.getBoolean("vault_hide_from_storage", true),
@@ -743,6 +768,8 @@ class SettingsPreferences(context: Context) {
             .putBoolean("show_media_format_badge", state.showMediaFormatBadge)
             .putBoolean("show_album_count", state.showAlbumCount)
             .putBoolean("show_album_labels", state.showAlbumLabels)
+            .putBoolean("show_file_names", state.showFileNames)
+            .putBoolean("show_fast_scrollbar", state.showFastScrollbar)
             .putBoolean("auto_play_video", state.autoPlayVideo)
             .putBoolean("loop_video", state.loopVideo)
             .putBoolean("video_double_tap_to_zoom", state.videoDoubleTapToZoom)
@@ -772,6 +799,7 @@ class SettingsPreferences(context: Context) {
             .putString("nav_label_mode", state.navLabelMode.name)
             .putBoolean("use_floating_selection_toolbar", state.useFloatingSelectionToolbar)
             .putString("selection_pill_actions", state.selectionPillActions.joinToString(","))
+            .putString("viewer_bottom_actions", state.viewerBottomActions.joinToString(","))
             .putString("album_picker_sort", state.albumPickerSort.name)
             .putBoolean("biometric_lock_enabled", state.biometricLockEnabled)
             .putBoolean("vault_hide_from_storage", state.vaultHideFromStorage)

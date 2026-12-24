@@ -70,12 +70,12 @@ fun LibraryScreen(
     val entries = listOf(
         LibraryItemEntry("memories", Icons.Outlined.AutoAwesome, stringResource(R.string.library_memories_title), stringResource(R.string.library_memories_subtitle)),
         LibraryItemEntry("duplicates", Icons.Outlined.ContentCopy, stringResource(R.string.library_duplicates_title), stringResource(R.string.library_duplicates_subtitle)),
-        LibraryItemEntry("locked", Icons.Outlined.Lock, stringResource(R.string.library_locked_title), stringResource(R.string.library_locked_subtitle, lockedCount)),
+        LibraryItemEntry("locked", Icons.Outlined.Lock, stringResource(R.string.library_locked_title), stringResource(R.string.empty_locked_locked_state)),
         LibraryItemEntry("trash", Icons.Outlined.DeleteOutline, stringResource(R.string.library_trash_title), stringResource(R.string.library_trash_subtitle, trashCount)),
         LibraryItemEntry("editor", Icons.Outlined.Edit, stringResource(R.string.library_editor_title), stringResource(R.string.library_editor_subtitle)),
         LibraryItemEntry("formats", Icons.Outlined.PhotoLibrary, stringResource(R.string.library_formats_title), stringResource(R.string.library_formats_subtitle)),
         LibraryItemEntry("folder_view", Icons.Outlined.Folder, stringResource(R.string.section_folder_view), stringResource(R.string.section_folder_view_desc)),
-        LibraryItemEntry("excluded_folders", Icons.Outlined.FolderOff, stringResource(R.string.excluded_folders_title), stringResource(R.string.excluded_folders_desc)),
+        LibraryItemEntry("excluded_folders", Icons.Outlined.FolderOff, stringResource(R.string.folder_filter_title), stringResource(R.string.folder_filter_desc)),
         LibraryItemEntry("rescan", Icons.Outlined.Refresh, stringResource(R.string.rescan_media_title), stringResource(R.string.rescan_media_subtitle)),
     )
     val entriesByKey = entries.associateBy { it.key }

@@ -96,6 +96,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.FastOutSlowInEasing
 import com.iris.gallery.data.AlbumAction
 import com.iris.gallery.data.AlbumOperationResult
+import com.iris.gallery.data.StorageAccess
 import com.iris.gallery.MemoriesNotifications
 import com.iris.gallery.R
 import java.io.File
@@ -208,6 +209,11 @@ internal fun GalleryApp(
     viewModel: GalleryViewModel = viewModel(),
 ) {
     val context = LocalContext.current
+    val hostActivity = remember(context) {
+        generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull()
+    }
     val permissions = remember { requiredPermissions() }
     var permitted by remember {
         mutableStateOf(hasMediaPermission(context))
@@ -324,6 +330,7 @@ internal fun GalleryApp(
             } else if (event == Lifecycle.Event.ON_RESUME) {
                 if (permitted) {
                     viewModel.checkForChanges()
+                    viewModel.rescanRecentFilesOnResume()
                     if (currentShowHiddenItems) {
                         viewModel.refreshHiddenMedia()
                     }
@@ -537,17 +544,27 @@ internal fun GalleryApp(
 
     if (!permitted) {
         if (standaloneEditorMedia != null) {
-            EditorScreen(standaloneEditorMedia!!, onClose = { standaloneEditorMedia = null }, onSaved = { saved, overwritten ->
-                if (saved) standaloneEditorMedia = null
-                val msg = if (!saved) {
-                    context.getString(R.string.toast_edited_failed)
-                } else if (overwritten) {
-                    context.getString(R.string.toast_edited_overwritten)
-                } else {
-                    context.getString(R.string.toast_edited_saved)
+            EditorScreen(
+                standaloneEditorMedia!!,
+                onClose = {
+                    standaloneEditorMedia = null
+                    hostActivity?.finish()
+                },
+                onSaved = { saved, overwritten, _ ->
+                    val msg = if (!saved) {
+                        context.getString(R.string.toast_edited_failed)
+                    } else if (overwritten) {
+                        context.getString(R.string.toast_edited_overwritten)
+                    } else {
+                        context.getString(R.string.toast_edited_saved)
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    if (saved) {
+                        standaloneEditorMedia = null
+                        hostActivity?.finish()
+                    }
                 }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            })
+            )
         } else if (standaloneExternalMedia != null) {
             androidx.compose.runtime.key(standaloneExternalMedia!!.uri, initialIntentGeneration) {
             PhotoViewer(
@@ -597,7 +614,10 @@ internal fun GalleryApp(
                 onSetLastUsedVideoEditorId = { settingsPreferences.setLastUsedVideoEditorId(it) },
                 availableAlbums = emptyList(),
                 onToggleFavorite = { },
-                onClose = { standaloneExternalMedia = null },
+                onClose = {
+                    standaloneExternalMedia = null
+                    hostActivity?.finish()
+                },
                 onDelete = { items, _ ->
                     val deleted = items.any { item ->
                         runCatching { context.contentResolver.delete(item.uri, null, null) > 0 }
@@ -651,7 +671,7 @@ internal fun GalleryApp(
                     }
                 )
             } else {
-                val visibleMedia = remember(state.images, hiddenMedia, settings.showHiddenItems, settings.groupRawJpegPairs, settings.timelineDateSource, requestedType, libraryState.lockedMedia, libraryState.excludedFolders) {
+                val unlockedDeviceMedia = remember(state.images, hiddenMedia, settings.showHiddenItems, requestedType, libraryState.lockedMedia) {
                     val merged = if (settings.showHiddenItems && hiddenMedia.isNotEmpty()) {
                         val existingPaths = state.images.mapTo(HashSet(state.images.size)) { it.path }
                         val extras = hiddenMedia.filter { it.path.isNotBlank() && it.path !in existingPaths }
@@ -665,8 +685,31 @@ internal fun GalleryApp(
                         requestedType?.startsWith("video/") == true -> merged.filter { it.isVideo }
                         else -> merged
                     }
-                    val filtered = requested.filterNot { it.id in libraryState.lockedMedia }
-                        .filterNot { img -> isPathExcluded(img.path, libraryState.excludedFolders) }
+                    requested.filterNot { it.id in libraryState.lockedMedia }
+                }
+                val allDeviceAlbums = remember(unlockedDeviceMedia, libraryState.albumCovers) {
+                    buildMediaAlbums(unlockedDeviceMedia, libraryState.albumCovers)
+                        .sortedWith { a, b -> com.iris.gallery.data.NaturalOrderComparator.compare(a.name, b.name) }
+                }
+                val visibleMedia = remember(
+                    unlockedDeviceMedia,
+                    settings.showHiddenItems,
+                    hiddenMedia,
+                    settings.groupRawJpegPairs,
+                    settings.timelineDateSource,
+                    requestedType,
+                    libraryState.folderFilterMode,
+                    libraryState.excludedFolders,
+                    libraryState.includedFolders,
+                ) {
+                    val filtered = unlockedDeviceMedia.filter { img ->
+                        shouldIncludeMediaPath(
+                            mediaPath = img.path,
+                            mode = libraryState.folderFilterMode,
+                            excludedFolders = libraryState.excludedFolders,
+                            includedFolders = libraryState.includedFolders,
+                        )
+                    }
                     val canGroupRawPairs = settings.groupRawJpegPairs &&
                         (requestedType == null || requestedType == "*/*" || requestedType == "image/*")
                     val grouped = if (canGroupRawPairs) com.iris.gallery.data.groupRawJpegPairs(filtered) else filtered
@@ -901,7 +944,36 @@ internal fun GalleryApp(
                             }
                         }
                         if (galleryLockedItems.isNotEmpty()) {
-                            if (Build.VERSION.SDK_INT >= 30) runCatching {
+                            if (Build.VERSION.SDK_INT >= 30 && StorageAccess.hasSilentDeleteAccess(context)) {
+                                coroutineScope.launch {
+                                    val failedItems = viewModel.deleteExternalItemsSilently(galleryLockedItems)
+                                    val succeededItems = galleryLockedItems.filterNot { it in failedItems }
+                                    if (succeededItems.isNotEmpty()) {
+                                        viewModel.markMediaDeleted(
+                                            succeededItems.map { it.id }.toSet(),
+                                            succeededItems.map { it.path }.toSet()
+                                        )
+                                    }
+                                    if (failedItems.isEmpty()) {
+                                        viewModel.checkForChanges()
+                                        onPartConfirmed()
+                                    } else {
+                                        runCatching {
+                                            val request = MediaStore.createDeleteRequest(
+                                                context.contentResolver,
+                                                failedItems.map { canonicalMediaUri(it) }
+                                            )
+                                            pendingPermanentDeleteMedia = failedItems
+                                            pendingPermanentDeleteCallback = onPartConfirmed
+                                            deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                                        }.onFailure {
+                                            pendingPermanentDeleteMedia = null
+                                            pendingPermanentDeleteCallback = null
+                                            Toast.makeText(context, "Could not request deletion", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            } else if (Build.VERSION.SDK_INT >= 30) runCatching {
                                 val request = MediaStore.createDeleteRequest(context.contentResolver,
                                     galleryLockedItems.map { canonicalMediaUri(it) })
                                 pendingPermanentDeleteMedia = galleryLockedItems
@@ -987,8 +1059,16 @@ internal fun GalleryApp(
                             }
                         },
                         excludedFolders = libraryState.excludedFolders,
+                        includedFolders = libraryState.includedFolders,
+                        folderFilterMode = libraryState.folderFilterMode,
+                        allDeviceAlbums = allDeviceAlbums,
                         onAddExcludedFolder = viewModel::addExcludedFolder,
                         onRemoveExcludedFolder = viewModel::removeExcludedFolder,
+                        onSetFolderFilterMode = viewModel::setFolderFilterMode,
+                        onAddIncludedFolder = viewModel::addIncludedFolder,
+                        onRemoveIncludedFolder = viewModel::removeIncludedFolder,
+                        onSaveVaultEdit = viewModel::saveEditedVaultMedia,
+                        onSetLockedIds = viewModel::setLocked,
                         onRequestUnlock = {
                             if (!settings.biometricLockEnabled) {
                                 lockedAuthorized = true
@@ -1063,6 +1143,56 @@ internal fun GalleryApp(
                                 val systemMedia = media.filter { it.id > 0 && !it.path.startsWith(context.filesDir.absolutePath) }
                                 val internalMedia = media.filter { it.id < 0 || it.path.startsWith(context.filesDir.absolutePath) }
                                 if (settings.useSystemTrash && Build.VERSION.SDK_INT >= 30 && systemMedia.isNotEmpty()) {
+                                    if (StorageAccess.canManageMedia(context)) {
+                                        coroutineScope.launch {
+                                            val trashedSilently = mutableListOf<MediaImage>()
+                                            val failedSystem = mutableListOf<MediaImage>()
+                                            withContext(Dispatchers.IO) {
+                                                val trashValues = ContentValues().apply {
+                                                    put(MediaStore.MediaColumns.IS_TRASHED, 1)
+                                                }
+                                                for (item in systemMedia) {
+                                                    val uri = canonicalMediaUri(context, item)
+                                                    val ok = runCatching {
+                                                        context.contentResolver.update(uri, trashValues, null, null) > 0
+                                                    }.getOrDefault(false)
+                                                    if (ok) trashedSilently.add(item) else failedSystem.add(item)
+                                                }
+                                            }
+                                            if (trashedSilently.isNotEmpty()) {
+                                                viewModel.markMediaDeleted(
+                                                    trashedSilently.map { it.id }.toSet(),
+                                                    trashedSilently.map { it.path }.toSet()
+                                                )
+                                            }
+                                            if (failedSystem.isEmpty()) {
+                                                val internalCount = if (internalMedia.isNotEmpty()) {
+                                                    viewModel.moveToTrash(internalMedia).trashedMedia.size
+                                                } else 0
+                                                viewModel.checkForChanges()
+                                                trashFeedback = TrashFeedback(TrashFeedbackType.MOVED_TO_TRASH, trashedSilently.size + internalCount)
+                                                onConfirmed?.invoke()
+                                            } else {
+                                                val uris = failedSystem.map { canonicalMediaUri(context, it) }
+                                                val request = runCatching {
+                                                    MediaStore.createTrashRequest(context.contentResolver, uris, true)
+                                                }.getOrNull()
+                                                if (request != null) {
+                                                    pendingSystemTrashMedia = failedSystem
+                                                    pendingSystemTrashCallback = onConfirmed
+                                                    pendingSystemTrashInternalMedia = internalMedia
+                                                    systemTrashLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                                                } else {
+                                                    if (trashedSilently.isNotEmpty()) {
+                                                        viewModel.checkForChanges()
+                                                        trashFeedback = TrashFeedback(TrashFeedbackType.MOVED_TO_TRASH, trashedSilently.size)
+                                                    }
+                                                    Toast.makeText(context, context.getString(R.string.toast_could_not_request_removal), Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
+                                        return@trash
+                                    }
                                     val uris = systemMedia.map { canonicalMediaUri(context, it) }
                                     val request = runCatching {
                                         MediaStore.createTrashRequest(context.contentResolver, uris, true)
@@ -1199,11 +1329,71 @@ internal fun GalleryApp(
                                 }
                             }
                         },
-                        onRestore = { media, onConfirmed ->
+                        onRestore = restore@{ media, onConfirmed ->
                             if (media.isNotEmpty()) {
                                 val systemMedia = media.filter { it.id > 0 && !it.path.startsWith(context.filesDir.absolutePath) }
                                 val internalMedia = media.filter { it.id < 0 || it.path.startsWith(context.filesDir.absolutePath) }
                                 if (Build.VERSION.SDK_INT >= 30 && systemMedia.isNotEmpty()) {
+                                    if (StorageAccess.canManageMedia(context)) {
+                                        coroutineScope.launch {
+                                            val restoredSilently = mutableListOf<MediaImage>()
+                                            val failedSystem = mutableListOf<MediaImage>()
+                                            withContext(Dispatchers.IO) {
+                                                val restoreValues = ContentValues().apply {
+                                                    put(MediaStore.MediaColumns.IS_TRASHED, 0)
+                                                }
+                                                val extras = android.os.Bundle().apply {
+                                                    putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                                                }
+                                                for (item in systemMedia) {
+                                                    val uri = canonicalMediaUri(context, item)
+                                                    val ok = runCatching {
+                                                        context.contentResolver.update(uri, restoreValues, extras) > 0
+                                                    }.getOrDefault(false)
+                                                    if (ok) restoredSilently.add(item) else failedSystem.add(item)
+                                                }
+                                            }
+                                            if (restoredSilently.isNotEmpty()) {
+                                                viewModel.restoreSystemTrash(
+                                                    restoredSilently.map { it.id }.toSet(),
+                                                    restoredSilently.map { it.path }.toSet()
+                                                )
+                                            }
+                                            if (failedSystem.isEmpty()) {
+                                                val internalRestored = if (internalMedia.isNotEmpty()) {
+                                                    val res = viewModel.restoreFromTrash(internalMedia)
+                                                    if (res.failed > 0) {
+                                                        Toast.makeText(context, context.getString(R.string.toast_restore_failed_count, res.failed), Toast.LENGTH_LONG).show()
+                                                    }
+                                                    res.restored.size
+                                                } else 0
+                                                val total = restoredSilently.size + internalRestored
+                                                if (total > 0) {
+                                                    trashFeedback = TrashFeedback(TrashFeedbackType.RESTORED, total)
+                                                    onConfirmed?.invoke()
+                                                }
+                                            } else {
+                                                runCatching {
+                                                    pendingSystemRestoreMedia = failedSystem
+                                                    pendingSystemRestoreInternalMedia = internalMedia
+                                                    pendingSystemRestoreCallback = onConfirmed
+                                                    val uris = failedSystem.map { canonicalMediaUri(context, it) }
+                                                    val request = MediaStore.createTrashRequest(context.contentResolver, uris, false)
+                                                    systemRestoreLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                                                }.onFailure {
+                                                    pendingSystemRestoreMedia = null
+                                                    pendingSystemRestoreInternalMedia = null
+                                                    pendingSystemRestoreCallback = null
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.toast_restore_failed_count, failedSystem.size),
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            }
+                                        }
+                                        return@restore
+                                    }
                                     runCatching {
                                         pendingSystemRestoreMedia = systemMedia
                                         pendingSystemRestoreInternalMedia = internalMedia
@@ -1264,6 +1454,48 @@ internal fun GalleryApp(
                                         viewModel.deletePermanently(internalItems)
                                         trashFeedback = TrashFeedback(TrashFeedbackType.PERMANENTLY_DELETED, internalItems.size)
                                         onConfirmed?.invoke()
+                                    } else if (Build.VERSION.SDK_INT >= 30 && StorageAccess.canManageMedia(context) && !Environment.isExternalStorageManager()) {
+                                        val failedExternal = viewModel.deleteExternalItemsSilently(externalItems)
+                                        val succeededExternal = externalItems.filterNot { it in failedExternal }
+                                        if (succeededExternal.isNotEmpty()) {
+                                            viewModel.markMediaDeleted(
+                                                succeededExternal.map { it.id }.toSet(),
+                                                succeededExternal.map { it.path }.toSet()
+                                            )
+                                        }
+                                        if (failedExternal.isEmpty()) {
+                                            if (internalItems.isNotEmpty()) {
+                                                viewModel.markMediaDeleted(
+                                                    internalItems.map { it.id }.toSet(),
+                                                    internalItems.map { it.path }.toSet()
+                                                )
+                                                viewModel.deletePermanently(internalItems)
+                                            } else {
+                                                viewModel.checkForChanges()
+                                            }
+                                            trashFeedback = TrashFeedback(TrashFeedbackType.PERMANENTLY_DELETED, externalItems.size + internalItems.size)
+                                            onConfirmed?.invoke()
+                                        } else {
+                                            runCatching {
+                                                val request = MediaStore.createDeleteRequest(
+                                                    context.contentResolver,
+                                                    failedExternal.map { canonicalMediaUri(context, it) }
+                                                )
+                                                pendingPermanentDeleteMedia = failedExternal
+                                                pendingPermanentDeleteInternalMedia = internalItems.takeIf { it.isNotEmpty() }
+                                                pendingPermanentDeleteCallback = onConfirmed
+                                                deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                                            }.onFailure {
+                                                pendingPermanentDeleteMedia = null
+                                                pendingPermanentDeleteInternalMedia = null
+                                                pendingPermanentDeleteCallback = null
+                                                if (succeededExternal.isNotEmpty()) {
+                                                    viewModel.checkForChanges()
+                                                    trashFeedback = TrashFeedback(TrashFeedbackType.PERMANENTLY_DELETED, succeededExternal.size)
+                                                }
+                                                Toast.makeText(context, context.getString(R.string.toast_could_not_request_removal), Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                     } else if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
                                         runCatching {
                                             val request = MediaStore.createDeleteRequest(
@@ -1425,10 +1657,11 @@ internal fun GalleryApp(
                         onExportVaultBackup = viewModel::exportEncryptedVaultBackup,
                         onImportVaultBackup = viewModel::importEncryptedVaultBackup,
                         onRenameMedia = { media, newName, callback ->
+                            val isVaultFile = media.path.startsWith(File(context.filesDir, "vault").absolutePath)
                             viewModel.renameMedia(media, newName) { updated ->
                                 if (updated != null) {
                                     callback(updated)
-                                } else if (Build.VERSION.SDK_INT >= 30) {
+                                } else if (!isVaultFile && Build.VERSION.SDK_INT >= 30) {
                                     runCatching {
                                         pendingRename = Triple(media, newName, callback)
                                         val writeReq = MediaStore.createWriteRequest(
@@ -1450,6 +1683,8 @@ internal fun GalleryApp(
                         initialEditMode = initialEditMode,
                         initialOpenLatest = initialOpenLatest,
                         initialIntentGeneration = initialIntentGeneration,
+                        onSyncExternalUri = viewModel::ingestExternalUri,
+                        onIngestSavedMedia = viewModel::ingestAndLoadMediaByUri,
                         onEnterVault = { viewModel.recoverVaultOrphans() },
                         onInvalidMedia = { ghost ->
                             viewModel.markMediaDeleted(setOf(ghost.id), setOf(ghost.path))

@@ -22,6 +22,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,6 +82,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.VideoLibrary
@@ -186,6 +188,8 @@ import com.iris.gallery.ui.EditorScreen
 import com.iris.gallery.data.SettingsPreferences
 import com.iris.gallery.data.SettingsState
 import com.iris.gallery.data.DeleteMode
+import com.iris.gallery.data.DeleteSessionState
+import com.iris.gallery.data.StorageAccess
 import com.iris.gallery.data.StartupTab
 import com.iris.gallery.data.ThemeMode
 import com.iris.gallery.ui.SettingsScreen
@@ -438,17 +442,39 @@ internal fun GalleryScaffold(
     onImportVaultBackup: suspend (Uri, CharArray, (Int, Int) -> Unit) -> Result<com.iris.gallery.data.VaultBackupImportResult> = { _, _, _ -> Result.failure(IllegalStateException("Vault backup unavailable")) },
     onRenameMedia: (MediaImage, String, (MediaImage?) -> Unit) -> Unit = { _, _, _ -> },
     excludedFolders: Set<String> = emptySet(),
+    includedFolders: Set<String> = emptySet(),
+    folderFilterMode: com.iris.gallery.data.FolderFilterMode = com.iris.gallery.data.FolderFilterMode.BLACKLIST,
+    allDeviceAlbums: List<MediaAlbum> = emptyList(),
     onAddExcludedFolder: (String) -> Unit = {},
     onRemoveExcludedFolder: (String) -> Unit = {},
+    onSetFolderFilterMode: (com.iris.gallery.data.FolderFilterMode) -> Unit = {},
+    onAddIncludedFolder: (String) -> Unit = {},
+    onRemoveIncludedFolder: (String) -> Unit = {},
+    onSaveVaultEdit: (suspend (
+        source: MediaImage,
+        bytes: ByteArray,
+        extension: String,
+        mimeType: String,
+        exifTags: Map<String, String>,
+        overwrite: Boolean,
+    ) -> MediaImage?)? = null,
+    onSetLockedIds: (Collection<Long>, Boolean) -> Unit = { _, _ -> },
     initialMemories: Boolean,
     initialViewUri: Uri? = null,
     initialEditMode: Boolean = false,
     initialOpenLatest: Boolean = false,
     initialIntentGeneration: Long = 0L,
+    onSyncExternalUri: ((Uri) -> Unit)? = null,
+    onIngestSavedMedia: (suspend (Uri) -> MediaImage?)? = null,
     onEnterVault: () -> Unit = {},
     onInvalidMedia: ((MediaImage) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val activity = remember(context) {
+        generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<android.app.Activity>()
+            .firstOrNull()
+    }
     val visibleTabs = remember(settings.showMediaTab, settings.showAlbumsTab, settings.showFavoritesTab, settings.showLibraryTab, settings.showVaultTab) {
         val list = mutableListOf<GalleryTab>()
         if (settings.showMediaTab) list.add(GalleryTab.MEDIA)
@@ -488,6 +514,7 @@ internal fun GalleryScaffold(
     val destination = currentVisibleTab.destination
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var externalMedia by remember { mutableStateOf<MediaImage?>(null) }
+    var externalMediaList by remember { mutableStateOf<List<MediaImage>>(emptyList()) }
     var viewerImages by remember { mutableStateOf<List<MediaImage>?>(null) }
     var selectedAlbumId by remember { mutableStateOf<Long?>(null) }
     var selectedAlbumGroupId by remember { mutableStateOf<String?>(null) }
@@ -505,11 +532,14 @@ internal fun GalleryScaffold(
     var vaultSortMenuExpanded by remember { mutableStateOf(false) }
     var librarySection by remember { mutableStateOf<String?>(if (initialMemories) "memories" else null) }
     var editorImage by remember { mutableStateOf<MediaImage?>(null) }
+    var editorReturnViewerId by remember { mutableStateOf<Long?>(null) }
+    var editorReturnExternalMedia by remember { mutableStateOf<MediaImage?>(null) }
     var activeOverlayScreen by remember { mutableStateOf<String?>(null) }
     var viewerSessionId by remember { mutableStateOf(0L) }
     var isEditingAlbumOrder by remember { mutableStateOf(false) }
     var isEditingLibraryOrder by remember { mutableStateOf(false) }
     val boundsResolvers = remember { mutableMapOf<String, (Long) -> androidx.compose.ui.geometry.Rect?>() }
+    val scrollToResolvers = remember { mutableMapOf<String, suspend (Long) -> Unit>() }
     var activeViewerSourceKey by remember { mutableStateOf<String?>(null) }
 
     val isVaultActive = destination == 4 || (destination == 3 && librarySection == "locked")
@@ -546,100 +576,219 @@ internal fun GalleryScaffold(
     // so the standalone viewer can be swapped for the regular one (swipe through the library,
     // delete to trash) as soon as the item shows up in [images].
     var pendingExternalUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingOpenLatest by remember { mutableStateOf(false) }
+    var openedFromExternalIntent by remember { mutableStateOf(false) }
+    var externalEditOnly by remember { mutableStateOf(false) }
+    var resolvingExternalIntent by remember { mutableStateOf(initialViewUri != null || initialOpenLatest) }
+    var externalMediaOpenedAtMs by remember { mutableStateOf(0L) }
     var initialShowRawVariant by remember { mutableStateOf(false) }
+    val latestImages by androidx.compose.runtime.rememberUpdatedState(images)
     fun matchesUriOrPath(item: MediaImage, uri: Uri, path: String, isMediaStoreUri: Boolean): Boolean {
         return item.uri == uri ||
             (path.isNotBlank() && item.path == path) ||
             (isMediaStoreUri && !uri.lastPathSegment.isNullOrBlank() && item.uri.lastPathSegment == uri.lastPathSegment)
     }
-    fun findInLibrary(uri: Uri, path: String): Pair<MediaImage, Boolean>? {
+    fun findInLibrary(list: List<MediaImage>, uri: Uri, path: String): Pair<MediaImage, Boolean>? {
         val isMediaStoreUri = uri.authority == android.provider.MediaStore.AUTHORITY
-        for (item in images) {
+        for (item in list) {
             if (matchesUriOrPath(item, uri, path, isMediaStoreUri)) return item to false
             val raw = item.pairedRaw
             if (raw != null && matchesUriOrPath(raw, uri, path, isMediaStoreUri)) return item to true
         }
         return null
     }
-    LaunchedEffect(initialViewUri, initialEditMode, initialOpenLatest, images, initialIntentGeneration) {
-        if (handledIntentGeneration != initialIntentGeneration) {
+    fun exitExternalViewerIfNeeded(): Boolean {
+        if (openedFromExternalIntent) {
+            openedFromExternalIntent = false
+            externalEditOnly = false
             pendingExternalUri = null
-            initialShowRawVariant = false
-            if (initialViewUri != null) {
-                val resolved = withContext(Dispatchers.IO) { resolveMediaUri(context, initialViewUri) }
-                // Mark as handled only after resolving: if [images] changes meanwhile, this effect
-                // is restarted and must not skip the intent.
-                handledIntentGeneration = initialIntentGeneration
-                activeOverlayScreen = null
-                val found = findInLibrary(initialViewUri, resolved.path)
-                val matched = found?.first
-                val matchedRawSide = found?.second == true
-                if (matched != null) {
-                    if (initialEditMode) {
-                        editorImage = if (matchedRawSide && matched.pairedRaw != null) matched.pairedRaw else matched
-                        selectedId = null
-                        externalMedia = null
-                        viewerImages = null
-                        activeViewerSourceKey = null
-                    } else {
-                        editorImage = null
-                        viewerImages = null
-                        activeViewerSourceKey = "external_intent"
-                        initialShowRawVariant = matchedRawSide
-                        selectedId = matched.id
-                        externalMedia = null
-                        viewerSessionId += 1
-                    }
+            pendingOpenLatest = false
+            resolvingExternalIntent = false
+            activity?.let { act ->
+                // Clear the stored external VIEW/REVIEW intent so Recents never replays it later.
+                act.setIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
+                act.finish()
+            }
+            return true
+        }
+        return false
+    }
+    LaunchedEffect(initialViewUri, initialEditMode, initialOpenLatest, initialIntentGeneration) {
+        if (handledIntentGeneration == initialIntentGeneration) return@LaunchedEffect
+        pendingExternalUri = null
+        pendingOpenLatest = false
+        initialShowRawVariant = false
+        if (initialViewUri != null) {
+            // Immediately clear any previous viewer/overlay state and cover the main window
+            // while resolving the new intent so the old photo or main grid never flashes.
+            resolvingExternalIntent = true
+            activeOverlayScreen = null
+            editorImage = null
+            selectedId = null
+            externalMedia = null
+            viewerImages = null
+            val resolved = withContext(Dispatchers.IO) { resolveMediaUri(context, initialViewUri) }
+            handledIntentGeneration = initialIntentGeneration
+            val currentImages = latestImages
+            val found = findInLibrary(currentImages, initialViewUri, resolved.path)
+            val matched = found?.first
+            val matchedRawSide = found?.second == true
+            openedFromExternalIntent = true
+            externalEditOnly = initialEditMode
+            if (matched != null) {
+                if (initialEditMode) {
+                    editorImage = if (matchedRawSide && matched.pairedRaw != null) matched.pairedRaw else matched
+                    activeViewerSourceKey = null
                 } else {
-                    if (initialEditMode) {
-                        editorImage = resolved
-                        selectedId = null
-                        externalMedia = null
-                        viewerImages = null
-                        activeViewerSourceKey = null
-                    } else {
-                        editorImage = null
-                        externalMedia = resolved
-                        selectedId = null
-                        viewerImages = null
-                        activeViewerSourceKey = "external_intent"
-                        pendingExternalUri = initialViewUri
-                        viewerSessionId += 1
-                    }
-                }
-            } else if (initialOpenLatest) {
-                if (images.isNotEmpty()) {
-                    handledIntentGeneration = initialIntentGeneration
-                    activeOverlayScreen = null
-                    editorImage = null
-                    viewerImages = null
                     activeViewerSourceKey = "external_intent"
-                    selectedId = images.first().id
-                    externalMedia = null
+                    initialShowRawVariant = matchedRawSide
+                    selectedId = matched.id
                     viewerSessionId += 1
                 }
             } else {
-                handledIntentGeneration = initialIntentGeneration
+                if (initialEditMode) {
+                    editorImage = resolved
+                    activeViewerSourceKey = null
+                } else {
+                    externalMedia = resolved
+                    externalMediaList = withContext(Dispatchers.IO) {
+                        com.iris.gallery.data.loadSiblingMediaForExternalFile(resolved)
+                    }
+                    externalMediaOpenedAtMs = android.os.SystemClock.elapsedRealtime()
+                    activeViewerSourceKey = "external_intent"
+                    pendingExternalUri = initialViewUri
+                    viewerSessionId += 1
+                    onSyncExternalUri?.invoke(initialViewUri)
+                }
+            }
+            resolvingExternalIntent = false
+        } else if (initialOpenLatest) {
+            resolvingExternalIntent = true
+            activeOverlayScreen = null
+            editorImage = null
+            selectedId = null
+            externalMedia = null
+            viewerImages = null
+            handledIntentGeneration = initialIntentGeneration
+            openedFromExternalIntent = true
+            externalEditOnly = false
+            val currentImages = latestImages
+            if (currentImages.isNotEmpty()) {
+                activeViewerSourceKey = "external_intent"
+                selectedId = currentImages.first().id
+                viewerSessionId += 1
+                resolvingExternalIntent = false
+            } else {
+                pendingOpenLatest = true
             }
         } else {
-            val pendingUri = pendingExternalUri
-            if (pendingUri != null) {
-                val shown = externalMedia
-                if (shown == null) {
-                    // The standalone viewer was closed (or left for the editor): nothing to swap.
-                    pendingExternalUri = null
-                } else {
-                    val found = findInLibrary(pendingUri, shown.path)
-                    if (found != null) {
-                        pendingExternalUri = null
-                        viewerImages = null
-                        activeViewerSourceKey = "external_intent"
-                        initialShowRawVariant = found.second
-                        selectedId = found.first.id
-                        externalMedia = null
-                        viewerSessionId += 1
-                    }
+            handledIntentGeneration = initialIntentGeneration
+            resolvingExternalIntent = false
+            if (openedFromExternalIntent || activeViewerSourceKey == "external_intent") {
+                openedFromExternalIntent = false
+                externalEditOnly = false
+                externalMedia = null
+                if (activeViewerSourceKey == "external_intent") {
+                    selectedId = null
+                    viewerImages = null
+                    activeViewerSourceKey = null
                 }
+            }
+        }
+    }
+    LaunchedEffect(pendingOpenLatest) {
+        if (pendingOpenLatest) {
+            kotlinx.coroutines.delay(2_500L)
+            if (pendingOpenLatest) {
+                pendingOpenLatest = false
+                resolvingExternalIntent = false
+            }
+        }
+    }
+    LaunchedEffect(images, trashed, lockedMedia) {
+        val currentViewerList = viewerImages
+        if (currentViewerList != null && currentViewerList.isNotEmpty()) {
+            val lookup = HashMap<Long, MediaImage>(images.size + trashed.size + lockedMedia.size)
+            for (item in images) {
+                lookup[item.id] = item
+                item.pairedRaw?.let { lookup.putIfAbsent(it.id, it) }
+            }
+            for (item in trashed) lookup.putIfAbsent(item.id, item)
+            for (item in lockedMedia) lookup.putIfAbsent(item.id, item)
+            var changed = false
+            val updatedList = currentViewerList.map { existing ->
+                val fresh = lookup[existing.id]
+                if (fresh != null && fresh != existing) {
+                    changed = true
+                    fresh
+                } else {
+                    existing
+                }
+            }
+            if (changed) {
+                viewerImages = updatedList
+            }
+        }
+        val currentExt = externalMedia
+        if (currentExt != null) {
+            val freshExt = images.firstOrNull {
+                it.id == currentExt.id || (currentExt.path.isNotBlank() && it.path == currentExt.path)
+            }
+            if (freshExt != null && freshExt != currentExt) {
+                externalMedia = freshExt
+            }
+        }
+        if (externalMediaList.isNotEmpty()) {
+            val byId = images.associateBy { it.id }
+            var extListChanged = false
+            val updatedExtList = externalMediaList.map { existing ->
+                val fresh = byId[existing.id]
+                if (fresh != null && fresh != existing) {
+                    extListChanged = true
+                    fresh
+                } else {
+                    existing
+                }
+            }
+            if (extListChanged) {
+                externalMediaList = updatedExtList
+            }
+        }
+    }
+    LaunchedEffect(images, pendingExternalUri, pendingOpenLatest) {
+        if (pendingOpenLatest && images.isNotEmpty()) {
+            pendingOpenLatest = false
+            activeOverlayScreen = null
+            editorImage = null
+            viewerImages = null
+            activeViewerSourceKey = "external_intent"
+            selectedId = images.first().id
+            externalMedia = null
+            externalMediaList = emptyList()
+            viewerSessionId += 1
+            resolvingExternalIntent = false
+            return@LaunchedEffect
+        }
+        val pendingUri = pendingExternalUri ?: return@LaunchedEffect
+        val shown = externalMedia
+        if (shown == null) {
+            pendingExternalUri = null
+            return@LaunchedEffect
+        }
+        val found = findInLibrary(images, pendingUri, shown.path)
+        if (found != null) {
+            val elapsedMs = android.os.SystemClock.elapsedRealtime() - externalMediaOpenedAtMs
+            // Avoid interrupting an actively playing video with a viewer swap after playback has started.
+            if (!shown.isVideo || elapsedMs < 1_500L) {
+                pendingExternalUri = null
+                viewerImages = null
+                activeViewerSourceKey = "external_intent"
+                initialShowRawVariant = found.second
+                selectedId = found.first.id
+                externalMedia = null
+                viewerSessionId += 1
+            } else {
+                pendingExternalUri = null
             }
         }
     }
@@ -665,7 +814,7 @@ internal fun GalleryScaffold(
     var selectionMenuExpanded by remember { mutableStateOf(false) }
     val photoGridState = androidx.compose.runtime.key(mediaFilter) { rememberLazyGridState() }
     val albumGridState = rememberLazyGridState()
-    val albumPhotoGridState = rememberLazyGridState()
+    val albumPhotoGridState = androidx.compose.runtime.key(selectedAlbumId) { rememberLazyGridState() }
     val favoriteGridState = rememberLazyGridState()
     val libraryGridState = rememberLazyGridState()
     val mediaTabLabel = stringResource(
@@ -859,8 +1008,38 @@ internal fun GalleryScaffold(
         setBatchSelection(ids, selected)
     }
     fun clearSelection() { selectedIds = emptySet() }
+    // The memories notification can arrive while the activity is already running (singleTask:
+    // onNewIntent, not a fresh composition). [initialMemories] then only sets the startup tab of a
+    // composition that already exists, so the user would be left wherever they were. Navigate to
+    // the memories section for every new intent that asks for it; the first one was already
+    // applied to the initial page and section above.
+    var handledMemoriesGeneration by remember { mutableStateOf(initialIntentGeneration) }
+    LaunchedEffect(initialIntentGeneration, initialMemories) {
+        if (!initialMemories || handledMemoriesGeneration == initialIntentGeneration) return@LaunchedEffect
+        handledMemoriesGeneration = initialIntentGeneration
+        activeOverlayScreen = null
+        editorImage = null
+        externalMedia = null
+        pendingExternalUri = null
+        selectedId = null
+        viewerImages = null
+        activeViewerSourceKey = null
+        initialShowRawVariant = false
+        clearSelection()
+        if (isFileSearching) {
+            isFileSearching = false
+            fileSearchQuery = ""
+        }
+        selectedLockedAlbum = null
+        librarySection = "memories"
+        val libraryIndex = visibleTabs.indexOf(GalleryTab.LIBRARY)
+        if (libraryIndex >= 0 && tabPagerState.currentPage != libraryIndex) {
+            tabPagerState.scrollToPage(libraryIndex)
+        }
+    }
     fun shareSelection() {
-        val selected = activeMedia.filter { it.id in selectedIds }
+        val mediaById = activeMedia.associateBy { it.id }
+        val selected = selectedIds.mapNotNull { mediaById[it] }
         if (selected.isEmpty()) return
         tabScope.launch {
             val uris = prepareShareUris(context, selected, settings.secureSharingMode)
@@ -971,6 +1150,7 @@ internal fun GalleryScaffold(
     }
 
     var showSelectionPillCustomizer by remember { mutableStateOf(false) }
+    var showSelectionProperties by remember { mutableStateOf(false) }
     val useFloatingNavBar = isLandscape || settings.navBarStyle == NavBarStyle.FLOATING
     val showFloatingBar = useFloatingNavBar && selectedIds.isEmpty() && selectedId == null && editorImage == null && activeOverlayScreen == null && externalMedia == null
     val showSelectionPill = settings.useFloatingSelectionToolbar && selectedIds.isNotEmpty() && selectedId == null && editorImage == null && activeOverlayScreen == null && externalMedia == null
@@ -1024,13 +1204,22 @@ internal fun GalleryScaffold(
             "delete" -> {
                 val selected = activeMedia.filter { it.id in selectedIds }.expandPairedRaw()
                 if (selected.isNotEmpty()) {
+                    val canManageMediaNow = StorageAccess.canManageMedia(context)
+                    val wantsConfirm = settings.deleteMode == DeleteMode.ALWAYS_ASK || settings.confirmDelete || canManageMediaNow
                     if (isTrashSelection || isVaultActive) {
                         pendingDeleteItems = selected
-                    } else if (settings.deleteMode == DeleteMode.ALWAYS_ASK || settings.confirmDelete) {
+                    } else if (wantsConfirm && !DeleteSessionState.skipDeleteConfirm) {
                         pendingDeleteItems = selected
                     } else if (settings.deleteMode == DeleteMode.PERMANENT) {
                         clearSelection()
                         handleDeletePermanently(selected)
+                    } else if (settings.deleteMode == DeleteMode.ALWAYS_ASK) {
+                        clearSelection()
+                        if (DeleteSessionState.sessionPermanentChoice == true) {
+                            handleDeletePermanently(selected)
+                        } else {
+                            handleTrash(selected)
+                        }
                     } else {
                         clearSelection()
                         handleTrash(selected)
@@ -1288,6 +1477,11 @@ internal fun GalleryScaffold(
                                     Icon(Icons.Outlined.MoreVert, stringResource(R.string.action_more))
                                 }
                                 DropdownMenu(selectionMenuExpanded, onDismissRequest = { selectionMenuExpanded = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_properties)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                                        onClick = { selectionMenuExpanded = false; showSelectionProperties = true }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.action_select_all)) },
                                         leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
@@ -1620,10 +1814,12 @@ internal fun GalleryScaffold(
                                 ) {
                                     if (selectedLockedAlbum == null && vaultTab == 0) {
                                         listOf(
-                                            AlbumSort.NEWEST to R.string.sort_recent,
-                                            AlbumSort.OLDEST to R.string.sort_date_asc,
-                                            AlbumSort.NAME to R.string.sort_name,
-                                            AlbumSort.ITEM_COUNT to R.string.sort_size,
+                                            AlbumSort.NEWEST to R.string.sort_album_recent,
+                                            AlbumSort.OLDEST to R.string.sort_album_oldest,
+                                            AlbumSort.NAME to R.string.sort_album_name_asc,
+                                            AlbumSort.NAME_DESC to R.string.sort_album_name_desc,
+                                            AlbumSort.ITEM_COUNT to R.string.sort_album_count_desc,
+                                            AlbumSort.ITEM_COUNT_ASC to R.string.sort_album_count_asc,
                                         ).forEach { (sortOpt, labelRes) ->
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(labelRes)) },
@@ -1815,6 +2011,11 @@ internal fun GalleryScaffold(
           state = tabPagerState,
           beyondViewportPageCount = (visibleTabs.size - 1).coerceIn(0, 4),
           userScrollEnabled = selectedIds.isEmpty() &&
+              selectedId == null &&
+              externalMedia == null &&
+              editorImage == null &&
+              activeOverlayScreen == null &&
+              !resolvingExternalIntent &&
               selectedAlbum == null &&
               selectedAlbumGroupId == null &&
               selectedFolderClusterPath == null &&
@@ -1855,6 +2056,8 @@ internal fun GalleryScaffold(
                     gridSpacing = settings.gridSpacing,
                     showVideoDuration = settings.showVideoDurationBadge,
                     showFormatBadge = settings.showMediaFormatBadge,
+                    showFileNames = settings.showFileNames,
+                    showFastScrollbar = settings.showFastScrollbar,
                     selectedIds = selectedIds,
                     favorites = favorites,
                     onToggleSelection = if (onPick == null) ::toggleSelection else null,
@@ -1863,7 +2066,8 @@ internal fun GalleryScaffold(
                     onSetDateSelection = if (onPick == null) ::setDateSelection else null,
                     onInvalidMedia = onInvalidMedia,
                     onRegisterBoundsResolver = { boundsResolvers["media"] = it },
-                  ) { if (selectedIds.isNotEmpty()) toggleSelection(it.id) else if (onPick != null) onPick(it) else { activeViewerSourceKey = "media"; viewerImages = displayedItems; selectedId = it.id } }
+                    onRegisterScrollToMedia = { scrollToResolvers["media"] = it },
+                  ) { if (selectedIds.isNotEmpty()) toggleSelection(it.id) else if (onPick != null) onPick(it) else { activeViewerSourceKey = "media"; viewerImages = displayedItems; selectedId = it.id; viewerSessionId += 1 } }
                   else if (fileSearchQuery.isNotBlank()) EmptyState(stringResource(R.string.empty_search_files, fileSearchQuery), gridPadding)
                   else EmptyState(
                       stringResource(
@@ -1893,7 +2097,7 @@ internal fun GalleryScaffold(
               ) {
                 CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
                   if (selectedAlbum != null) {
-                    if (displayedAlbumPhotos.isNotEmpty()) PhotoGrid(
+                    if (displayedAlbumPhotos.isNotEmpty()) androidx.compose.runtime.key(selectedAlbumId) { PhotoGrid(
                       displayedAlbumPhotos, gridPadding, albumPhotoGridState, cellSize = activeGridCellSize, onCellSizeChange = activeOnCellSizeChange,
                       layoutMode = settings.photoGridLayout,
                       animateGifThumbnails = settings.animateGifThumbnails,
@@ -1909,6 +2113,8 @@ internal fun GalleryScaffold(
                       gridSpacing = settings.gridSpacing,
                       showVideoDuration = settings.showVideoDurationBadge,
                       showFormatBadge = settings.showMediaFormatBadge,
+                      showFileNames = settings.showFileNames,
+                      showFastScrollbar = settings.showFastScrollbar,
                       selectedIds = selectedIds,
                       favorites = favorites,
                       onToggleSelection = if (onPick == null) ::toggleSelection else null,
@@ -1916,7 +2122,8 @@ internal fun GalleryScaffold(
                       onSetBatchSelection = if (onPick == null) ::setBatchSelection else null,
                       onSetDateSelection = if (onPick == null) ::setDateSelection else null,
                       onRegisterBoundsResolver = { boundsResolvers["album"] = it },
-                    ) { if (selectedIds.isNotEmpty()) toggleSelection(it.id) else if (onPick != null) onPick(it) else { activeViewerSourceKey = "album"; viewerImages = displayedAlbumPhotos; selectedId = it.id } }
+                      onRegisterScrollToMedia = { scrollToResolvers["album"] = it },
+                    ) { if (selectedIds.isNotEmpty()) toggleSelection(it.id) else if (onPick != null) onPick(it) else { activeViewerSourceKey = "album"; viewerImages = displayedAlbumPhotos; selectedId = it.id; viewerSessionId += 1 } } }
                     else if (fileSearchQuery.isNotBlank()) EmptyState(stringResource(R.string.empty_search_files, fileSearchQuery), gridPadding)
                     else EmptyState(stringResource(R.string.empty_photos), gridPadding)
                   } else AlbumsGrid(
@@ -1951,8 +2158,20 @@ internal fun GalleryScaffold(
                         val samplePath = album.images.firstOrNull { it.path.isNotBlank() }?.path.orEmpty()
                         val folderPath = if (samplePath.contains('/')) samplePath.substringBeforeLast('/') else ""
                         if (folderPath.isNotBlank()) {
-                            onAddExcludedFolder(folderPath)
-                            Toast.makeText(context, R.string.toast_folder_excluded, Toast.LENGTH_SHORT).show()
+                            if (folderFilterMode == com.iris.gallery.data.FolderFilterMode.WHITELIST) {
+                                val matchingEntry = includedFolders.firstOrNull {
+                                    it.trim().trimEnd('/').equals(folderPath.trimEnd('/'), ignoreCase = true)
+                                }
+                                if (matchingEntry != null) {
+                                    onRemoveIncludedFolder(matchingEntry)
+                                    Toast.makeText(context, R.string.toast_folder_unwhitelisted, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    showExcludedFoldersDialog = true
+                                }
+                            } else {
+                                onAddExcludedFolder(folderPath)
+                                Toast.makeText(context, R.string.toast_folder_excluded, Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                     onDeleteAlbum = { album -> pendingDeleteAlbum = album },
@@ -1993,6 +2212,8 @@ internal fun GalleryScaffold(
                             gridSpacing = settings.gridSpacing,
                             showVideoDuration = settings.showVideoDurationBadge,
                             showFormatBadge = settings.showMediaFormatBadge,
+                            showFileNames = settings.showFileNames,
+                            showFastScrollbar = settings.showFastScrollbar,
                             selectedIds = selectedIds,
                             favorites = favorites,
                             showFavoriteBadge = false,
@@ -2000,12 +2221,14 @@ internal fun GalleryScaffold(
                             onSetSelection = ::setSelection,
                             onSetBatchSelection = ::setBatchSelection,
                             onRegisterBoundsResolver = { boundsResolvers["trash"] = it },
+                            onRegisterScrollToMedia = { scrollToResolvers["trash"] = it },
                         ) {
                             if (selectedIds.isNotEmpty()) toggleSelection(it.id)
                             else {
                                 activeViewerSourceKey = "trash"
                                 viewerImages = trashed
                                 selectedId = it.id
+                                viewerSessionId += 1
                             }
                         }
                         "locked" -> VaultContent(
@@ -2032,10 +2255,12 @@ internal fun GalleryScaffold(
                             onSetDateSelection = ::setDateSelection,
                             onRequestUnlock = onRequestUnlock,
                             onRegisterBoundsResolver = { boundsResolvers["vault"] = it },
+                            onRegisterScrollToMedia = { scrollToResolvers["vault"] = it },
                             onOpenMedia = { media, list ->
                                 activeViewerSourceKey = "vault"
                                 viewerImages = list
                                 selectedId = media.id
+                                viewerSessionId += 1
                             },
                         )
                         "memories" -> {
@@ -2110,15 +2335,18 @@ internal fun GalleryScaffold(
                                     gridSpacing = settings.gridSpacing,
                                     showVideoDuration = settings.showVideoDurationBadge,
                                     showFormatBadge = settings.showMediaFormatBadge,
+                                    showFileNames = settings.showFileNames,
+                                    showFastScrollbar = settings.showFastScrollbar,
                                     selectedIds = selectedIds,
                                     favorites = favorites,
                                     onToggleSelection = ::toggleSelection,
                                     onSetSelection = ::setSelection,
                                     onSetBatchSelection = ::setBatchSelection,
                                     onRegisterBoundsResolver = { boundsResolvers["memories"] = it },
+                                    onRegisterScrollToMedia = { scrollToResolvers["memories"] = it },
                                 ) {
                                     if (selectedIds.isNotEmpty()) toggleSelection(it.id)
-                                    else { activeViewerSourceKey = "memories"; viewerImages = memories; selectedId = it.id }
+                                    else { activeViewerSourceKey = "memories"; viewerImages = memories; selectedId = it.id; viewerSessionId += 1 }
                                 }
                             }
                         }
@@ -2213,16 +2441,19 @@ internal fun GalleryScaffold(
                                             gridSpacing = settings.gridSpacing,
                                             showVideoDuration = settings.showVideoDurationBadge,
                                             showFormatBadge = settings.showMediaFormatBadge,
+                                            showFileNames = settings.showFileNames,
+                                            showFastScrollbar = settings.showFastScrollbar,
                                             selectedIds = selectedIds,
                                             favorites = favorites,
                                             onToggleSelection = if (onPick == null) ::toggleSelection else null,
                                             onSetSelection = if (onPick == null) ::setSelection else null,
                                             onSetBatchSelection = if (onPick == null) ::setBatchSelection else null,
                                             onRegisterBoundsResolver = { boundsResolvers["formats"] = it },
+                                            onRegisterScrollToMedia = { scrollToResolvers["formats"] = it },
                                         ) {
                                             if (selectedIds.isNotEmpty()) toggleSelection(it.id)
                                             else if (onPick != null) onPick(it)
-                                            else { activeViewerSourceKey = "formats"; viewerImages = currentFiltered; selectedId = it.id }
+                                            else { activeViewerSourceKey = "formats"; viewerImages = currentFiltered; selectedId = it.id; viewerSessionId += 1 }
                                         }
                                     }
                                 }
@@ -2238,6 +2469,8 @@ internal fun GalleryScaffold(
                                 gridSpacing = settings.gridSpacing,
                                 showVideoDuration = settings.showVideoDurationBadge,
                                 showFormatBadge = settings.showMediaFormatBadge,
+                                showFileNames = settings.showFileNames,
+                                showFastScrollbar = settings.showFastScrollbar,
                                 favorites = favorites,
                             ) { editorImage = it }
                         }
@@ -2255,6 +2488,7 @@ internal fun GalleryScaffold(
                             gridSpacing = settings.gridSpacing,
                             timelineDateFormat = settings.timelineDateFormat,
                             customTimelineDateFormat = settings.customTimelineDateFormat,
+                            secureSharingMode = settings.secureSharingMode,
                             favorites = favorites,
                             onOpenMedia = { media, folderMediaList ->
                                 viewerImages = folderMediaList
@@ -2302,6 +2536,8 @@ internal fun GalleryScaffold(
                     gridSpacing = settings.gridSpacing,
                     showVideoDuration = settings.showVideoDurationBadge,
                     showFormatBadge = settings.showMediaFormatBadge,
+                    showFileNames = settings.showFileNames,
+                    showFastScrollbar = settings.showFastScrollbar,
                     selectedIds = selectedIds,
                     favorites = favorites,
                     showFavoriteBadge = false,
@@ -2311,8 +2547,9 @@ internal fun GalleryScaffold(
                     onSetDateSelection = if (onPick == null) ::setDateSelection else null,
                     onInvalidMedia = onInvalidMedia,
                     onRegisterBoundsResolver = { boundsResolvers["favorites"] = it },
+                    onRegisterScrollToMedia = { scrollToResolvers["favorites"] = it },
                 ) {
-                    if (selectedIds.isNotEmpty()) toggleSelection(it.id) else if (onPick != null) onPick(it) else { activeViewerSourceKey = "favorites"; viewerImages = displayedFavoritePhotos; selectedId = it.id }
+                    if (selectedIds.isNotEmpty()) toggleSelection(it.id) else if (onPick != null) onPick(it) else { activeViewerSourceKey = "favorites"; viewerImages = displayedFavoritePhotos; selectedId = it.id; viewerSessionId += 1 }
                 }
             }
             GalleryTab.VAULT -> {
@@ -2340,10 +2577,12 @@ internal fun GalleryScaffold(
                     onSetDateSelection = ::setDateSelection,
                     onRequestUnlock = onRequestUnlock,
                     onRegisterBoundsResolver = { boundsResolvers["vault_tab"] = it },
+                    onRegisterScrollToMedia = { scrollToResolvers["vault_tab"] = it },
                     onOpenMedia = { media, list ->
                         activeViewerSourceKey = "vault_tab"
                         viewerImages = list
                         selectedId = media.id
+                        viewerSessionId += 1
                     },
                 )
             }
@@ -2551,6 +2790,14 @@ internal fun GalleryScaffold(
                                 expanded = selectionMenuExpanded,
                                 onDismissRequest = { selectionMenuExpanded = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_properties)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                                    onClick = {
+                                        selectionMenuExpanded = false
+                                        showSelectionProperties = true
+                                    }
+                                )
                                 if (destination == 1 && selectedAlbum != null && selectedIds.size == 1) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.action_set_album_cover)) },
@@ -2604,6 +2851,43 @@ internal fun GalleryScaffold(
         }
     }
 
+    if (showSelectionProperties && selectedIds.isNotEmpty()) {
+        val selectedForProps = remember(activeMedia, selectedIds) {
+            activeMedia.filter { it.id in selectedIds }
+        }
+        if (selectedForProps.size == 1) {
+            val single = selectedForProps.first()
+            PhotoDetailsSheet(
+                image = single,
+                pairedMedia = single.pairedRaw,
+                timelineDateFormat = settings.timelineDateFormat,
+                customTimelineDateFormat = settings.customTimelineDateFormat,
+                onDismiss = { showSelectionProperties = false },
+                onSave = { request ->
+                    onEditMetadata(single, request) { }
+                },
+                onRename = { media, newName ->
+                    onRenameMedia(media, newName) { updated ->
+                        if (updated != null) {
+                            Toast.makeText(context, context.getString(R.string.toast_rename_success, updated.name), Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, R.string.toast_rename_failed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            )
+        } else if (selectedForProps.size > 1) {
+            SelectionPropertiesSheet(
+                selectedMedia = selectedForProps,
+                timelineDateFormat = settings.timelineDateFormat,
+                customTimelineDateFormat = settings.customTimelineDateFormat,
+                onDismiss = { showSelectionProperties = false }
+            )
+        } else {
+            showSelectionProperties = false
+        }
+    }
+
     if (showSelectionPillCustomizer) {
         SelectionPillCustomizerSheet(
             selectedActions = settings.selectionPillActions,
@@ -2634,9 +2918,14 @@ internal fun GalleryScaffold(
     if (showExcludedFoldersDialog) {
         com.iris.gallery.ui.ExcludedFoldersDialog(
             excludedFolders = excludedFolders,
-            availableAlbums = availableAlbums,
+            includedFolders = includedFolders,
+            folderFilterMode = folderFilterMode,
+            availableAlbums = if (allDeviceAlbums.isNotEmpty()) allDeviceAlbums else availableAlbums,
             onRemoveExcludedFolder = onRemoveExcludedFolder,
             onAddExcludedFolder = onAddExcludedFolder,
+            onSetFolderFilterMode = onSetFolderFilterMode,
+            onAddIncludedFolder = onAddIncludedFolder,
+            onRemoveIncludedFolder = onRemoveIncludedFolder,
             onDismissRequest = { showExcludedFoldersDialog = false }
         )
     }
@@ -2808,7 +3097,11 @@ internal fun GalleryScaffold(
         val isInTrash = destination == 3 && librarySection == "trash"
         val isLockedSection = isVaultActive
         val isPermanentMode = isInTrash || isLockedSection || settings.deleteMode == DeleteMode.PERMANENT
-        var deletePermanently by remember { mutableStateOf(isPermanentMode) }
+        val hasSilentDeleteNow = StorageAccess.hasSilentDeleteAccess(context)
+        var deletePermanently by remember(items) { mutableStateOf(isPermanentMode) }
+        var dontAskAgainThisSession by remember(items) { mutableStateOf(false) }
+        val canSkipInSession = !isInTrash && !isLockedSection &&
+            (settings.deleteMode == DeleteMode.ALWAYS_ASK || deletePermanently == isPermanentMode)
         AlertDialog(
             onDismissRequest = { pendingDeleteItems = null },
             title = {
@@ -2828,23 +3121,53 @@ internal fun GalleryScaffold(
                     Text(
                         if (isLockedSection) stringResource(R.string.delete_vault_desc)
                         else if (isPermanentMode || deletePermanently) stringResource(R.string.delete_permanent_desc)
+                        else if (hasSilentDeleteNow) stringResource(R.string.delete_trash_desc_silent)
                         else stringResource(R.string.delete_trash_desc)
                     )
                     if (!isInTrash && !isLockedSection && settings.deleteMode != DeleteMode.PERMANENT) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { deletePermanently = !deletePermanently }
+                                .clickable {
+                                    deletePermanently = !deletePermanently
+                                    if (settings.deleteMode != DeleteMode.ALWAYS_ASK && deletePermanently != isPermanentMode) {
+                                        dontAskAgainThisSession = false
+                                    }
+                                }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Checkbox(
                                 checked = deletePermanently,
-                                onCheckedChange = { deletePermanently = it }
+                                onCheckedChange = {
+                                    deletePermanently = it
+                                    if (settings.deleteMode != DeleteMode.ALWAYS_ASK && deletePermanently != isPermanentMode) {
+                                        dontAskAgainThisSession = false
+                                    }
+                                }
                             )
                             Text(
                                 text = stringResource(R.string.delete_permanently_checkbox),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                    if (canSkipInSession) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { dontAskAgainThisSession = !dontAskAgainThisSession }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(
+                                checked = dontAskAgainThisSession,
+                                onCheckedChange = { dontAskAgainThisSession = it }
+                            )
+                            Text(
+                                text = stringResource(R.string.delete_dont_ask_session),
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
@@ -2856,11 +3179,18 @@ internal fun GalleryScaffold(
                     val toDelete = items
                     pendingDeleteItems = null
                     clearSelection()
+                    val finalPermanent = isPermanentMode || deletePermanently
+                    if (canSkipInSession && dontAskAgainThisSession) {
+                        DeleteSessionState.skipDeleteConfirm = true
+                        if (settings.deleteMode == DeleteMode.ALWAYS_ASK) {
+                            DeleteSessionState.sessionPermanentChoice = finalPermanent
+                        }
+                    }
                     if (isLockedSection) {
                         onDeleteFromLocked(toDelete) {
                             onTrashFeedbackChange(TrashFeedback(TrashFeedbackType.PERMANENTLY_DELETED, toDelete.size))
                         }
-                    } else if (isInTrash || deletePermanently) {
+                    } else if (isInTrash || finalPermanent) {
                         handleDeletePermanently(toDelete)
                     } else {
                         handleTrash(toDelete)
@@ -2981,11 +3311,6 @@ internal fun GalleryScaffold(
         )
     }
 
-    val activity = remember(context) {
-        generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
-            .filterIsInstance<android.app.Activity>()
-            .firstOrNull()
-    }
     var lastRootBackPressMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     var exitConfirmToast by remember { mutableStateOf<Toast?>(null) }
 
@@ -3057,14 +3382,50 @@ internal fun GalleryScaffold(
         isFileSearching = false
         fileSearchQuery = ""
     }
-    BackHandler(enabled = editorImage != null) { editorImage = null }
-    BackHandler(enabled = externalMedia != null) { externalMedia = null }
+    BackHandler(enabled = editorImage != null) {
+        editorImage = null
+        if (externalEditOnly) {
+            editorReturnViewerId = null
+            editorReturnExternalMedia = null
+            exitExternalViewerIfNeeded()
+        } else {
+            editorReturnViewerId?.let { returnId ->
+                selectedId = returnId
+                editorReturnViewerId = null
+            }
+            editorReturnExternalMedia?.let { returnExt ->
+                externalMedia = returnExt
+                editorReturnExternalMedia = null
+            }
+        }
+    }
+    BackHandler(enabled = externalMedia != null) {
+        if (!exitExternalViewerIfNeeded()) {
+            externalMedia = null
+            externalMediaList = emptyList()
+            activeViewerSourceKey = null
+        }
+    }
+
+    if (resolvingExternalIntent) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        )
+    }
 
     externalMedia?.let { media ->
-        androidx.compose.runtime.key(viewerSessionId, media.uri) {
+        val extItems = remember(media, externalMediaList) {
+            if (externalMediaList.any { it.id == media.id }) externalMediaList else listOf(media)
+        }
+        val extInitialIndex = remember(media.id, extItems) {
+            extItems.indexOfFirst { it.id == media.id }.coerceAtLeast(0)
+        }
+        androidx.compose.runtime.key(viewerSessionId) {
         PhotoViewer(
-            images = listOf(media),
-            initialPage = 0,
+            images = extItems,
+            initialPage = extInitialIndex,
             favorites = favorites,
             autoPlay = settings.autoPlayVideo,
             loop = settings.loopVideo,
@@ -3108,12 +3469,23 @@ internal fun GalleryScaffold(
             onSetPreferredVideoEditor = { settingsPreferences.setPreferredVideoEditorComponent(it) },
             onSetLastUsedVideoEditorId = { settingsPreferences.setLastUsedVideoEditorId(it) },
             availableAlbums = availableAlbums,
+            viewerBottomActions = settings.viewerBottomActions,
+            onSaveViewerBottomActions = { settingsPreferences.setViewerBottomActions(it) },
             onToggleFavorite = { },
-            onClose = { externalMedia = null },
-            onRename = { media, newName ->
-                onRenameMedia(media, newName) { updated ->
+            onClose = {
+                if (!exitExternalViewerIfNeeded()) {
+                    externalMedia = null
+                    externalMediaList = emptyList()
+                    activeViewerSourceKey = null
+                }
+            },
+            onRename = { renamedTarget, newName ->
+                onRenameMedia(renamedTarget, newName) { updated ->
                     if (updated != null) {
-                        externalMedia = updated
+                        externalMediaList = externalMediaList.map { if (it.id == renamedTarget.id) updated else it }
+                        if (externalMedia?.id == renamedTarget.id) {
+                            externalMedia = updated
+                        }
                         Toast.makeText(context, context.getString(R.string.toast_rename_success, updated.name), Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(context, R.string.toast_rename_failed, Toast.LENGTH_SHORT).show()
@@ -3121,20 +3493,46 @@ internal fun GalleryScaffold(
                 }
             },
             onDelete = { items, _ ->
-                externalMedia = null
+                val deletedIds = items.mapTo(HashSet()) { it.id }
                 items.forEach { item ->
-                    runCatching { context.contentResolver.delete(item.uri, null, null) }
+                    runCatching {
+                        val deletedRow = context.contentResolver.delete(item.uri, null, null) > 0
+                        if (!deletedRow && item.path.isNotBlank()) {
+                            java.io.File(item.path).delete()
+                        }
+                    }
                 }
-            },
-            onRestore = { _, _ -> },
-            onEditMetadata = { media, request ->
-                onEditMetadata(media, request) { updated ->
-                    if (updated != null) {
-                        externalMedia = updated
+                val remaining = externalMediaList.filterNot { it.id in deletedIds }
+                if (remaining.isEmpty()) {
+                    externalMedia = null
+                    externalMediaList = emptyList()
+                    activeViewerSourceKey = null
+                    exitExternalViewerIfNeeded()
+                } else {
+                    externalMediaList = remaining
+                    if (externalMedia?.id in deletedIds) {
+                        externalMedia = remaining.first()
+                        viewerSessionId += 1
                     }
                 }
             },
-            onEdit = { editorImage = it; externalMedia = null },
+            onRestore = { _, _ -> },
+            onEditMetadata = { metaTarget, request ->
+                onEditMetadata(metaTarget, request) { updated ->
+                    if (updated != null) {
+                        externalMediaList = externalMediaList.map { if (it.id == metaTarget.id) updated else it }
+                        if (externalMedia?.id == metaTarget.id) {
+                            externalMedia = updated
+                        }
+                    }
+                }
+            },
+            onEdit = {
+                editorReturnExternalMedia = it
+                editorReturnViewerId = null
+                editorImage = it
+                externalMedia = null
+            },
             onLock = { },
             onUnlock = { },
             onMoveToAlbum = { mediaList, dir, name, onDone ->
@@ -3231,9 +3629,25 @@ internal fun GalleryScaffold(
             availableAlbums = availableAlbums,
             albumPickerSort = settings.albumPickerSort,
             onSetAlbumPickerSort = { settingsPreferences.setAlbumPickerSort(it) },
+            viewerBottomActions = settings.viewerBottomActions,
+            onSaveViewerBottomActions = { settingsPreferences.setViewerBottomActions(it) },
             onToggleFavorite = onToggleFavorite,
-            onClose = { selectedId = null; viewerImages = null; activeViewerSourceKey = null; initialShowRawVariant = false },
-            onPageChanged = { selectedId = it },
+            onClose = {
+                if (!exitExternalViewerIfNeeded()) {
+                    selectedId = null
+                    viewerImages = null
+                    activeViewerSourceKey = null
+                    initialShowRawVariant = false
+                }
+            },
+            onPageChanged = { newId ->
+                selectedId = newId
+                activeViewerSourceKey?.let { sourceKey ->
+                    scrollToResolvers[sourceKey]?.let { scrollTo ->
+                        tabScope.launch { scrollTo(newId) }
+                    }
+                }
+            },
             onRename = { media, newName ->
                 onRenameMedia(media, newName) { updated ->
                     if (updated != null) {
@@ -3321,7 +3735,12 @@ internal fun GalleryScaffold(
                     }
                 }
             },
-            onEdit = { editorImage = it; selectedId = null },
+            onEdit = {
+                editorReturnViewerId = selectedId ?: it.id
+                editorReturnExternalMedia = null
+                editorImage = it
+                selectedId = null
+            },
             onLock = { mediaList ->
                 val deletedIds = mediaList.mapTo(HashSet()) { it.id }
                 onLockMedia(mediaList) {
@@ -3375,17 +3794,136 @@ internal fun GalleryScaffold(
         )
     ) {
         editorImage?.let { image ->
-            EditorScreen(image, onClose = { editorImage = null }, onSaved = { saved, overwritten ->
-                if (saved) editorImage = null
-                val msg = if (!saved) {
-                    context.getString(R.string.toast_edited_failed)
-                } else if (overwritten) {
-                    context.getString(R.string.toast_edited_overwritten)
-                } else {
-                    context.getString(R.string.toast_edited_saved)
+            EditorScreen(
+                image = image,
+                onClose = {
+                    editorImage = null
+                    if (externalEditOnly) {
+                        editorReturnViewerId = null
+                        editorReturnExternalMedia = null
+                        exitExternalViewerIfNeeded()
+                    } else {
+                        editorReturnViewerId?.let { returnId ->
+                            selectedId = returnId
+                            editorReturnViewerId = null
+                        }
+                        editorReturnExternalMedia?.let { returnExt ->
+                            externalMedia = returnExt
+                            editorReturnExternalMedia = null
+                        }
+                    }
+                },
+                onSaveVaultEdit = onSaveVaultEdit,
+                onSavedVault = { saved, overwritten, savedMedia ->
+                    val msg = if (!saved || savedMedia == null) {
+                        context.getString(R.string.toast_edited_failed)
+                    } else if (overwritten) {
+                        context.getString(R.string.toast_edited_overwritten_vault)
+                    } else {
+                        context.getString(R.string.toast_edited_saved_vault)
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    if (!saved || savedMedia == null) return@EditorScreen
+
+                    val returnId = editorReturnViewerId
+                    editorReturnViewerId = null
+                    editorReturnExternalMedia = null
+                    editorImage = null
+                    ThumbnailCache.remove(image.id)
+                    ThumbnailCache.remove(savedMedia.id)
+
+                    if (returnId != null) {
+                        val currentList = viewerImages
+                        if (overwritten) {
+                            viewerImages = currentList?.map { item ->
+                                if (item.id == savedMedia.id) savedMedia else item
+                            }
+                            selectedId = savedMedia.id
+                        } else {
+                            if (currentList != null && currentList.none { it.id == savedMedia.id }) {
+                                val origIdx = currentList.indexOfFirst { it.id == returnId }
+                                val updatedList = currentList.toMutableList()
+                                if (origIdx >= 0) updatedList.add(origIdx, savedMedia) else updatedList.add(0, savedMedia)
+                                viewerImages = updatedList
+                            }
+                            selectedId = savedMedia.id
+                        }
+                        viewerSessionId += 1
+                    }
+                },
+                onSaved = { saved, overwritten, savedUri ->
+                    val wasLegacyLocked = image.id in lockedIds
+                    val msg = if (!saved) {
+                        context.getString(R.string.toast_edited_failed)
+                    } else if (overwritten) {
+                        context.getString(R.string.toast_edited_overwritten)
+                    } else {
+                        context.getString(R.string.toast_edited_saved)
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    if (!saved) return@EditorScreen
+
+                    val returnId = editorReturnViewerId
+                    val returnExt = editorReturnExternalMedia
+                    editorReturnViewerId = null
+                    editorReturnExternalMedia = null
+                    editorImage = null
+                    ThumbnailCache.remove(image.id)
+
+                    if (externalEditOnly) {
+                        exitExternalViewerIfNeeded()
+                        return@EditorScreen
+                    }
+
+                    if (returnId != null) {
+                        // Immediately restore the viewer before async media ingestion so the grid never flashes.
+                        selectedId = returnId
+                        if (savedUri != null && onIngestSavedMedia != null) {
+                            tabScope.launch {
+                                val loaded = onIngestSavedMedia(savedUri)
+                                if (loaded != null) {
+                                    if (!overwritten && wasLegacyLocked && loaded.id > 0L) {
+                                        onSetLockedIds(setOf(loaded.id), true)
+                                    }
+                                    if (overwritten) {
+                                        viewerImages = viewerImages?.map { item ->
+                                            when {
+                                                item.id == loaded.id -> loaded.copy(pairedRaw = item.pairedRaw)
+                                                item.pairedRaw?.id == loaded.id -> item.copy(pairedRaw = loaded)
+                                                else -> item
+                                            }
+                                        }
+                                        selectedId = returnId
+                                    } else {
+                                        val currentList = viewerImages
+                                        if (currentList != null && currentList.none { it.id == loaded.id }) {
+                                            val origIdx = currentList.indexOfFirst { it.id == returnId || it.pairedRaw?.id == returnId }
+                                            if (origIdx >= 0) {
+                                                val updatedList = currentList.toMutableList()
+                                                updatedList.add(origIdx, loaded)
+                                                viewerImages = updatedList
+                                            }
+                                        }
+                                        selectedId = loaded.id
+                                    }
+                                    viewerSessionId += 1
+                                } else {
+                                    viewerSessionId += 1
+                                }
+                            }
+                        } else {
+                            if (savedUri != null) onSyncExternalUri?.invoke(savedUri)
+                            viewerSessionId += 1
+                        }
+                    } else if (returnExt != null) {
+                        if (savedUri != null) onSyncExternalUri?.invoke(savedUri)
+                        externalMedia = returnExt
+                        viewerSessionId += 1
+                    } else if (savedUri != null) {
+                        onSyncExternalUri?.invoke(savedUri)
+                    }
                 }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            })
+            )
         }
     }
 
@@ -3494,9 +4032,14 @@ internal fun GalleryScaffold(
                 settings = settings,
                 preferences = settingsPreferences,
                 excludedFolders = excludedFolders,
-                availableAlbums = availableAlbums,
+                includedFolders = includedFolders,
+                folderFilterMode = folderFilterMode,
+                availableAlbums = if (allDeviceAlbums.isNotEmpty()) allDeviceAlbums else availableAlbums,
                 onRemoveExcludedFolder = onRemoveExcludedFolder,
                 onAddExcludedFolder = onAddExcludedFolder,
+                onSetFolderFilterMode = onSetFolderFilterMode,
+                onAddIncludedFolder = onAddIncludedFolder,
+                onRemoveIncludedFolder = onRemoveIncludedFolder,
                 onOpenAbout = { activeOverlayScreen = "about" },
                 onRescanMedia = onRescanMedia,
                 onToggleShowHiddenItems = onToggleShowHiddenItems,

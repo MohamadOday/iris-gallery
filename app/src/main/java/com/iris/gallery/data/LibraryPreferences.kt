@@ -8,8 +8,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-enum class AlbumSort { NEWEST, OLDEST, NAME, ITEM_COUNT, CUSTOM }
+enum class AlbumSort { NEWEST, OLDEST, NAME, NAME_DESC, ITEM_COUNT, ITEM_COUNT_ASC, CUSTOM }
 enum class MediaSort { DATE_DESC, DATE_ASC, NAME_ASC, NAME_DESC, SIZE_DESC, SIZE_ASC }
+enum class FolderFilterMode { BLACKLIST, WHITELIST }
 
 data class AlbumGroup(
     val id: String,
@@ -46,6 +47,8 @@ data class LibraryPreferencesState(
     val albumMediaSort: MediaSort = MediaSort.DATE_DESC,
     val albumMediaSortOverrides: Map<Long, MediaSort> = emptyMap(),
     val excludedFolders: Set<String> = emptySet(),
+    val includedFolders: Set<String> = emptySet(),
+    val folderFilterMode: FolderFilterMode = FolderFilterMode.BLACKLIST,
     val albumGroups: List<AlbumGroup> = emptyList(),
     val vaultAlbumSort: AlbumSort = AlbumSort.NEWEST,
     val vaultMediaSort: MediaSort = MediaSort.DATE_DESC,
@@ -181,6 +184,24 @@ class LibraryPreferences(context: Context) {
         copy(excludedFolders = folders.map { it.trim().removeSuffix("/") }.filter { it.isNotBlank() }.toSet())
     }
 
+    fun setFolderFilterMode(mode: FolderFilterMode) = update {
+        copy(folderFilterMode = mode)
+    }
+
+    fun addIncludedFolder(folderPath: String) = update {
+        val clean = folderPath.trim().removeSuffix("/")
+        if (clean.isNotBlank()) copy(includedFolders = includedFolders + clean) else this
+    }
+
+    fun removeIncludedFolder(folderPath: String) = update {
+        val clean = folderPath.trim().removeSuffix("/")
+        copy(includedFolders = includedFolders - clean)
+    }
+
+    fun setIncludedFolders(folders: Set<String>) = update {
+        copy(includedFolders = folders.map { it.trim().removeSuffix("/") }.filter { it.isNotBlank() }.toSet())
+    }
+
     fun getCustomTitle(mediaId: Long): String? = prefs.getString("title_$mediaId", null)?.ifBlank { null }
 
     fun setCustomTitle(mediaId: Long, title: String?) {
@@ -293,6 +314,10 @@ class LibraryPreferences(context: Context) {
             if (album != null && sort != null) album to sort else null
         }.toMap(),
         excludedFolders = prefs.getStringSet("excluded_folders", emptySet()).orEmpty(),
+        includedFolders = prefs.getStringSet("included_folders", emptySet()).orEmpty(),
+        folderFilterMode = runCatching {
+            FolderFilterMode.valueOf(prefs.getString("folder_filter_mode", null).orEmpty())
+        }.getOrDefault(FolderFilterMode.BLACKLIST),
         albumGroups = readAlbumGroups(prefs.getString("album_groups_json", null)),
         vaultAlbumSort = runCatching { AlbumSort.valueOf(prefs.getString("vault_album_sort", null).orEmpty()) }
             .getOrDefault(AlbumSort.NEWEST),
@@ -311,6 +336,8 @@ class LibraryPreferences(context: Context) {
             .putString("album_media_sort", state.albumMediaSort.name)
             .putStringSet("album_media_sort_overrides", state.albumMediaSortOverrides.mapTo(mutableSetOf()) { "${it.key}:${it.value.name}" })
             .putStringSet("excluded_folders", state.excludedFolders)
+            .putStringSet("included_folders", state.includedFolders)
+            .putString("folder_filter_mode", state.folderFilterMode.name)
             .putString("album_groups_json", writeAlbumGroups(state.albumGroups))
             .putString("vault_album_sort", state.vaultAlbumSort.name)
             .putString("vault_media_sort", state.vaultMediaSort.name)

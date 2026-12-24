@@ -2,7 +2,15 @@
 
 package com.iris.gallery.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -312,10 +320,22 @@ internal fun AlbumSortChip(
     onStartReorder: (() -> Unit)? = null,
 ) {
     val currentSortLabelRes = when (sort) {
-        AlbumSort.NEWEST, AlbumSort.OLDEST -> R.string.sort_recent
-        AlbumSort.NAME -> R.string.sort_name
-        AlbumSort.ITEM_COUNT -> R.string.sort_size
+        AlbumSort.NEWEST -> R.string.sort_album_recent
+        AlbumSort.OLDEST -> R.string.sort_album_oldest
+        AlbumSort.NAME -> R.string.sort_album_name_asc
+        AlbumSort.NAME_DESC -> R.string.sort_album_name_desc
+        AlbumSort.ITEM_COUNT -> R.string.sort_album_count_desc
+        AlbumSort.ITEM_COUNT_ASC -> R.string.sort_album_count_asc
         AlbumSort.CUSTOM -> R.string.sort_custom
+    }
+    val reversedSort: AlbumSort? = when (sort) {
+        AlbumSort.NEWEST -> AlbumSort.OLDEST
+        AlbumSort.OLDEST -> AlbumSort.NEWEST
+        AlbumSort.NAME -> AlbumSort.NAME_DESC
+        AlbumSort.NAME_DESC -> AlbumSort.NAME
+        AlbumSort.ITEM_COUNT -> AlbumSort.ITEM_COUNT_ASC
+        AlbumSort.ITEM_COUNT_ASC -> AlbumSort.ITEM_COUNT
+        AlbumSort.CUSTOM -> null
     }
     Box(modifier = modifier) {
         if (compact) {
@@ -327,7 +347,7 @@ internal fun AlbumSortChip(
             }
         } else {
             AssistChip(
-                modifier = Modifier.widthIn(max = 145.dp),
+                modifier = Modifier.widthIn(max = 155.dp),
                 onClick = { onExpandedChange(true) },
                 label = {
                     Text(
@@ -357,10 +377,37 @@ internal fun AlbumSortChip(
             expanded = expanded,
             onDismissRequest = { onExpandedChange(false) }
         ) {
+            if (reversedSort != null) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            stringResource(R.string.action_toggle_sort_direction),
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.SwapVert,
+                            null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    onClick = {
+                        onExpandedChange(false)
+                        onSortChanged(reversedSort)
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            }
             listOf(
-                AlbumSort.NEWEST to R.string.sort_recent,
-                AlbumSort.NAME to R.string.sort_name,
-                AlbumSort.ITEM_COUNT to R.string.sort_size,
+                AlbumSort.NEWEST to R.string.sort_album_recent,
+                AlbumSort.OLDEST to R.string.sort_album_oldest,
+                AlbumSort.NAME to R.string.sort_album_name_asc,
+                AlbumSort.NAME_DESC to R.string.sort_album_name_desc,
+                AlbumSort.ITEM_COUNT to R.string.sort_album_count_desc,
+                AlbumSort.ITEM_COUNT_ASC to R.string.sort_album_count_asc,
                 AlbumSort.CUSTOM to R.string.sort_custom
             ).forEach { (value, strRes) ->
                 DropdownMenuItem(
@@ -475,7 +522,9 @@ internal fun sortMediaAlbums(
             AlbumSort.NEWEST -> b.cover.dateTaken.compareTo(a.cover.dateTaken)
             AlbumSort.OLDEST -> a.cover.dateTaken.compareTo(b.cover.dateTaken)
             AlbumSort.NAME -> NaturalOrderComparator.compare(a.name, b.name)
+            AlbumSort.NAME_DESC -> NaturalOrderComparator.compare(b.name, a.name)
             AlbumSort.ITEM_COUNT -> b.images.size.compareTo(a.images.size)
+            AlbumSort.ITEM_COUNT_ASC -> a.images.size.compareTo(b.images.size)
             AlbumSort.CUSTOM -> 0
         }
     })
@@ -574,7 +623,9 @@ internal fun sortDisplayItems(
             AlbumSort.NEWEST -> b.latestDate.compareTo(a.latestDate)
             AlbumSort.OLDEST -> a.latestDate.compareTo(b.latestDate)
             AlbumSort.NAME -> NaturalOrderComparator.compare(a.displayName, b.displayName)
+            AlbumSort.NAME_DESC -> NaturalOrderComparator.compare(b.displayName, a.displayName)
             AlbumSort.ITEM_COUNT -> b.totalItemCount.compareTo(a.totalItemCount)
+            AlbumSort.ITEM_COUNT_ASC -> a.totalItemCount.compareTo(b.totalItemCount)
             AlbumSort.CUSTOM -> 0
         }
     })
@@ -1055,7 +1106,13 @@ fun AlbumsGrid(
     val coroutineScope = rememberCoroutineScope()
     var selectedCategory by remember { mutableStateOf(AlbumCategory.ALL) }
     var selectedAlbumForOptions by remember { mutableStateOf<MediaAlbum?>(null) }
+    var selectedAlbumIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var propertiesTargetMedia by remember { mutableStateOf<List<MediaImage>?>(null) }
     var selectedGroupForOptions by remember { mutableStateOf<AlbumDisplayItem.ManualGroup?>(null) }
+
+    BackHandler(enabled = selectedAlbumIds.isNotEmpty()) {
+        selectedAlbumIds = emptySet()
+    }
     var coverPickerTargetGroup by remember { mutableStateOf<AlbumDisplayItem.ManualGroup?>(null) }
     var addToGroupTargetAlbum by remember { mutableStateOf<MediaAlbum?>(null) }
     var showCreateGroupForAlbum by remember { mutableStateOf<MediaAlbum?>(null) }
@@ -1269,6 +1326,7 @@ fun AlbumsGrid(
                 }
                 items(displayItems, key = { it.stableKey }) { entry ->
                     val singleAlbum = (entry as? AlbumDisplayItem.SingleAlbum)?.album
+                    val isSelectedAlbum = singleAlbum != null && singleAlbum.id in selectedAlbumIds
                     val isDraggingThis = singleAlbum != null && draggedAlbumId == singleAlbum.id
                     val dragMod = if (isEditingOrder && sort == AlbumSort.CUSTOM && singleAlbum != null) {
                         Modifier
@@ -1285,8 +1343,12 @@ fun AlbumsGrid(
                     }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = if (isDraggingThis) MaterialTheme.colorScheme.surfaceContainerHighest
-                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = when {
+                            isSelectedAlbum -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            isDraggingThis -> MaterialTheme.colorScheme.surfaceContainerHighest
+                            else -> MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = if (isSelectedAlbum) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
                         tonalElevation = if (isDraggingThis) 6.dp else 0.dp,
                         modifier = dragMod
                             .fillMaxWidth()
@@ -1294,17 +1356,35 @@ fun AlbumsGrid(
                             .combinedClickable(
                                 onClick = {
                                     if (!isEditingOrder) {
-                                        when (entry) {
-                                            is AlbumDisplayItem.SingleAlbum -> onOpen(entry.album)
-                                            is AlbumDisplayItem.SubfolderGroup -> onOpenFolderCluster?.invoke(entry.cluster)
-                                            is AlbumDisplayItem.ManualGroup -> onOpenAlbumGroup?.invoke(entry.group)
+                                        if (selectedAlbumIds.isNotEmpty() && singleAlbum != null) {
+                                            selectedAlbumIds = if (singleAlbum.id in selectedAlbumIds) {
+                                                selectedAlbumIds - singleAlbum.id
+                                            } else {
+                                                selectedAlbumIds + singleAlbum.id
+                                            }
+                                        } else {
+                                            when (entry) {
+                                                is AlbumDisplayItem.SingleAlbum -> onOpen(entry.album)
+                                                is AlbumDisplayItem.SubfolderGroup -> onOpenFolderCluster?.invoke(entry.cluster)
+                                                is AlbumDisplayItem.ManualGroup -> onOpenAlbumGroup?.invoke(entry.group)
+                                            }
                                         }
                                     }
                                 },
                                 onLongClick = {
                                     if (!isEditingOrder) {
                                         when (entry) {
-                                            is AlbumDisplayItem.SingleAlbum -> selectedAlbumForOptions = entry.album
+                                            is AlbumDisplayItem.SingleAlbum -> {
+                                                if (selectedAlbumIds.isNotEmpty()) {
+                                                    selectedAlbumIds = if (entry.album.id in selectedAlbumIds) {
+                                                        selectedAlbumIds - entry.album.id
+                                                    } else {
+                                                        selectedAlbumIds + entry.album.id
+                                                    }
+                                                } else {
+                                                    selectedAlbumForOptions = entry.album
+                                                }
+                                            }
                                             is AlbumDisplayItem.ManualGroup -> selectedGroupForOptions = entry
                                             is AlbumDisplayItem.SubfolderGroup -> {
                                                 entry.cluster.directAlbum?.let { selectedAlbumForOptions = it }
@@ -1620,6 +1700,7 @@ fun AlbumsGrid(
                         Modifier.animateItem()
                     }
 
+                    val isSelectedAlbum = singleAlbum != null && singleAlbum.id in selectedAlbumIds
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -1627,17 +1708,35 @@ fun AlbumsGrid(
                             .combinedClickable(
                                 onClick = {
                                     if (!isEditingOrder) {
-                                        when (entry) {
-                                            is AlbumDisplayItem.SingleAlbum -> onOpen(entry.album)
-                                            is AlbumDisplayItem.SubfolderGroup -> onOpenFolderCluster?.invoke(entry.cluster)
-                                            is AlbumDisplayItem.ManualGroup -> onOpenAlbumGroup?.invoke(entry.group)
+                                        if (selectedAlbumIds.isNotEmpty() && singleAlbum != null) {
+                                            selectedAlbumIds = if (singleAlbum.id in selectedAlbumIds) {
+                                                selectedAlbumIds - singleAlbum.id
+                                            } else {
+                                                selectedAlbumIds + singleAlbum.id
+                                            }
+                                        } else {
+                                            when (entry) {
+                                                is AlbumDisplayItem.SingleAlbum -> onOpen(entry.album)
+                                                is AlbumDisplayItem.SubfolderGroup -> onOpenFolderCluster?.invoke(entry.cluster)
+                                                is AlbumDisplayItem.ManualGroup -> onOpenAlbumGroup?.invoke(entry.group)
+                                            }
                                         }
                                     }
                                 },
                                 onLongClick = if (isEditingOrder) null else {
                                     {
                                         when (entry) {
-                                            is AlbumDisplayItem.SingleAlbum -> selectedAlbumForOptions = entry.album
+                                            is AlbumDisplayItem.SingleAlbum -> {
+                                                if (selectedAlbumIds.isNotEmpty()) {
+                                                    selectedAlbumIds = if (entry.album.id in selectedAlbumIds) {
+                                                        selectedAlbumIds - entry.album.id
+                                                    } else {
+                                                        selectedAlbumIds + entry.album.id
+                                                    }
+                                                } else {
+                                                    selectedAlbumForOptions = entry.album
+                                                }
+                                            }
                                             is AlbumDisplayItem.ManualGroup -> selectedGroupForOptions = entry
                                             is AlbumDisplayItem.SubfolderGroup -> {
                                                 entry.cluster.directAlbum?.let { selectedAlbumForOptions = it }
@@ -1656,12 +1755,26 @@ fun AlbumsGrid(
                                 is AlbumDisplayItem.SingleAlbum -> {
                                     Card(
                                         shape = RoundedCornerShape(cornerStyle.dp.dp),
+                                        border = if (isSelectedAlbum) BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary) else null,
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         MediaThumbnail(
                                             entry.album.cover,
                                             Modifier.fillMaxSize(),
                                             targetSizePx = targetThumbnailPx,
+                                        )
+                                    }
+                                    if (selectedAlbumIds.isNotEmpty()) {
+                                        Icon(
+                                            imageVector = if (isSelectedAlbum) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                                            contentDescription = null,
+                                            tint = if (isSelectedAlbum) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
                                         )
                                     }
                                 }
@@ -1941,6 +2054,67 @@ fun AlbumsGrid(
         }
 
         // Album long-press options bottom sheet (#252 Delete Album + #234 Add/Remove Group)
+        if (selectedAlbumIds.isNotEmpty()) {
+            val allSelectableIds = remember(displayItems) {
+                displayItems.mapNotNull { (it as? AlbumDisplayItem.SingleAlbum)?.album?.id }.toSet()
+            }
+            val selectedAlbumsList = remember(rawAlbums, selectedAlbumIds) {
+                rawAlbums.filter { it.id in selectedAlbumIds }
+            }
+            val allSelected = allSelectableIds.isNotEmpty() && selectedAlbumIds.size >= allSelectableIds.size
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 8.dp,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(bottom = padding.calculateBottomPadding())
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(onClick = { selectedAlbumIds = emptySet() }) {
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_clear_selection))
+                    }
+                    Text(
+                        text = stringResource(R.string.selected_count, selectedAlbumIds.size),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                    IconButton(onClick = {
+                        selectedAlbumIds = if (allSelected) emptySet() else allSelectableIds
+                    }) {
+                        Icon(
+                            Icons.Outlined.SelectAll,
+                            contentDescription = stringResource(if (allSelected) R.string.action_clear_selection else R.string.action_select_all),
+                            tint = if (allSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(onClick = {
+                        propertiesTargetMedia = selectedAlbumsList.flatMap { it.images }
+                    }) {
+                        Icon(
+                            Icons.Outlined.Info,
+                            contentDescription = stringResource(R.string.action_properties),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        propertiesTargetMedia?.let { mediaList ->
+            SelectionPropertiesSheet(
+                selectedMedia = mediaList,
+                onDismiss = { propertiesTargetMedia = null }
+            )
+        }
+
         if (selectedAlbumForOptions != null) {
             val album = selectedAlbumForOptions!!
             val isPinned = album.id in pinned
@@ -1991,6 +2165,32 @@ fun AlbumsGrid(
                             )
                         }
                     }
+
+                    // Properties (#306)
+                    AlbumSheetActionCard(
+                        icon = Icons.Outlined.Info,
+                        iconBg = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        title = stringResource(R.string.action_properties),
+                        subtitle = stringResource(R.string.album_properties_desc),
+                        onClick = {
+                            selectedAlbumForOptions = null
+                            propertiesTargetMedia = album.images
+                        }
+                    )
+
+                    // Select Multiple Albums (#306)
+                    AlbumSheetActionCard(
+                        icon = Icons.Outlined.SelectAll,
+                        iconBg = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        title = stringResource(R.string.action_select_albums),
+                        subtitle = stringResource(R.string.select_albums_desc),
+                        onClick = {
+                            selectedAlbumForOptions = null
+                            selectedAlbumIds = setOf(album.id)
+                        }
+                    )
 
                     // Pin / Unpin Album
                     AlbumSheetActionCard(

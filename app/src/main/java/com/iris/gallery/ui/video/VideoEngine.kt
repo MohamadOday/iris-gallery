@@ -51,7 +51,9 @@ class Media3VideoEngine(context: Context) : VideoEngine {
     }
 
     override fun load(uri: Uri) {
-        if (currentUri == uri) return
+        if (currentUri == uri && exoPlayer.playbackState != Player.STATE_IDLE && exoPlayer.playerError == null) {
+            return
+        }
         currentUri = uri
         exoPlayer.setMediaItem(MediaItem.fromUri(uri))
         exoPlayer.prepare()

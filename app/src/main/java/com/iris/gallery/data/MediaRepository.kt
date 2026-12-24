@@ -244,7 +244,28 @@ class MediaRepository(private val context: Context) {
         }
     }
 
+    private fun isStorageVolumeMounted(filePath: String): Boolean {
+        if (filePath.isBlank()) return true
+        if (filePath.startsWith(context.filesDir.absolutePath)) return true
+        if (filePath.startsWith("/storage/emulated/") || filePath.startsWith("/sdcard/")) {
+            val state = runCatching { Environment.getExternalStorageState() }.getOrDefault(Environment.MEDIA_MOUNTED)
+            return state == Environment.MEDIA_MOUNTED || state == Environment.MEDIA_MOUNTED_READ_ONLY
+        }
+        if (filePath.startsWith("/storage/")) {
+            val volSegment = filePath.removePrefix("/storage/").substringBefore('/')
+            if (volSegment.isBlank()) return false
+            val volRoot = File("/storage/$volSegment")
+            if (!volRoot.exists() || !volRoot.isDirectory) return false
+            val state = runCatching { Environment.getExternalStorageState(volRoot) }.getOrNull()
+            return state == Environment.MEDIA_MOUNTED || state == Environment.MEDIA_MOUNTED_READ_ONLY
+        }
+        return true
+    }
+
     fun purgeGhostMedia(id: Long, path: String, uri: Uri) {
+        if (path.isNotBlank() && !isStorageVolumeMounted(path)) {
+            return
+        }
         val now = System.currentTimeMillis()
         if (id > 0) {
             recentMovedOrDeletedIds[id] = now
@@ -253,29 +274,9 @@ class MediaRepository(private val context: Context) {
         if (path.isNotBlank()) {
             recentMovedOrDeletedPaths[path] = now
             verifiedPathsCache.remove(path)
+            // Let the platform scanner prune truly missing rows instead of calling
+            // ContentResolver.delete() from a passive thumbnail read path.
             android.media.MediaScannerConnection.scanFile(context, arrayOf(path), null, null)
-        }
-        runCatching { context.contentResolver.delete(uri, null, null) }
-        if (id > 0 && uri.authority == "media") {
-            val ghostVolume = uri.pathSegments.firstOrNull().orEmpty()
-            val isPrimary = ghostVolume.isBlank() || ghostVolume == "external" || ghostVolume == "external_primary"
-            val filesVolume = if (isPrimary) "external" else ghostVolume
-            runCatching {
-                context.contentResolver.delete(
-                    MediaStore.Files.getContentUri(filesVolume),
-                    "${MediaStore.MediaColumns._ID}=?",
-                    arrayOf(id.toString())
-                )
-            }
-            if (isPrimary && android.os.Build.VERSION.SDK_INT >= 29) {
-                runCatching {
-                    context.contentResolver.delete(
-                        MediaStore.Files.getContentUri("external_primary"),
-                        "${MediaStore.MediaColumns._ID}=?",
-                        arrayOf(id.toString())
-                    )
-                }
-            }
         }
     }
 
@@ -405,6 +406,7 @@ class MediaRepository(private val context: Context) {
         }
 
         fun isKnownMediaReadable(knownPath: String): Boolean {
+            if (!isStorageVolumeMounted(knownPath)) return true
             if (File(knownPath).exists()) return true
             val entry = knownMap[knownPath] ?: return false
             if (entry.id <= 0L) return false
@@ -445,6 +447,9 @@ class MediaRepository(private val context: Context) {
         }
         val standardFolders = listOf("DCIM", "Pictures", "Movies", "Download", "Documents")
         for (root in storageRoots) {
+            if (root.exists() && root.isDirectory) {
+                priorityDirMap.putIfAbsent(root.absolutePath, root)
+            }
             for (folder in standardFolders) {
                 val base = File(root, folder)
                 if (base.exists() && base.isDirectory && !isExcludedDir(base)) {

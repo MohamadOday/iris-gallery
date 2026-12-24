@@ -71,6 +71,10 @@ import com.iris.gallery.data.isRaw
 import com.iris.gallery.data.isSvg
 import com.iris.gallery.ui.ThumbnailCache
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Category
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.iris.gallery.data.TimelineDateFormat
@@ -683,6 +687,325 @@ private fun DetailBlock(label: String, value: String, modifier: Modifier = Modif
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         SelectionContainer {
             Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+private data class DirectoryScanStats(
+    val fileCount: Int,
+    val photoCount: Int,
+    val videoCount: Int,
+    val totalBytes: Long,
+    val formatCounts: Map<String, Int>,
+)
+
+private val SUMMARY_IMAGE_EXTS = setOf(
+    "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif", "svg",
+    "dng", "raw", "cr2", "cr3", "nef", "arw", "rw2", "orf", "pef", "raf", "srw"
+)
+private val SUMMARY_VIDEO_EXTS = setOf("mp4", "mkv", "mov", "webm", "3gp", "avi", "flv", "ts", "m4v", "wmv")
+
+private fun computeDirectoryStats(directories: List<File>): DirectoryScanStats {
+    var files = 0
+    var photos = 0
+    var videos = 0
+    var bytes = 0L
+    val formats = LinkedHashMap<String, Int>()
+
+    fun walk(dir: File, depth: Int) {
+        if (depth > 16) return
+        val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+        for (child in children) {
+            if (child.name.startsWith(".")) continue
+            if (child.isDirectory) {
+                walk(child, depth + 1)
+            } else if (child.isFile) {
+                files++
+                bytes += child.length()
+                val ext = child.extension.lowercase(Locale.ROOT)
+                if (ext in SUMMARY_IMAGE_EXTS) photos++
+                else if (ext in SUMMARY_VIDEO_EXTS) videos++
+                val key = ext.uppercase(Locale.ROOT).ifBlank { "OTHER" }
+                formats[key] = (formats[key] ?: 0) + 1
+            }
+        }
+    }
+
+    for (dir in directories) {
+        if (dir.exists() && dir.isDirectory) {
+            walk(dir, 0)
+        }
+    }
+    return DirectoryScanStats(files, photos, videos, bytes, formats)
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun SelectionPropertiesSheet(
+    selectedMedia: List<MediaImage>,
+    selectedDirectories: List<File> = emptyList(),
+    timelineDateFormat: TimelineDateFormat = TimelineDateFormat.SYSTEM_DEFAULT,
+    customTimelineDateFormat: String = "d. MMMM yyyy",
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+    val currentLocale = rememberAppLocale()
+
+    val dirStats by produceState<DirectoryScanStats?>(
+        initialValue = if (selectedDirectories.isEmpty()) DirectoryScanStats(0, 0, 0, 0L, emptyMap()) else null,
+        selectedDirectories
+    ) {
+        if (selectedDirectories.isEmpty()) {
+            value = DirectoryScanStats(0, 0, 0, 0L, emptyMap())
+        } else {
+            value = withContext(Dispatchers.IO) { computeDirectoryStats(selectedDirectories) }
+        }
+    }
+
+    val mediaPhotoCount = remember(selectedMedia) { selectedMedia.count { !it.isVideo } }
+    val mediaVideoCount = remember(selectedMedia) { selectedMedia.count { it.isVideo } }
+    val mediaBytes = remember(selectedMedia) {
+        selectedMedia.sumOf { it.sizeBytes + (it.pairedRaw?.sizeBytes ?: 0L) }
+    }
+    val totalVideoDurationMs = remember(selectedMedia) {
+        selectedMedia.filter { it.isVideo && it.durationMs > 0L }.sumOf { it.durationMs }
+    }
+
+    val formatBreakdown = remember(selectedMedia, dirStats) {
+        val counts = LinkedHashMap<String, Int>()
+        for (item in selectedMedia) {
+            val ext = item.name.substringAfterLast('.', "").uppercase(Locale.ROOT).ifBlank {
+                if (item.isVideo) "VIDEO" else "IMAGE"
+            }
+            counts[ext] = (counts[ext] ?: 0) + 1
+            item.pairedRaw?.let { raw ->
+                val rawExt = raw.name.substringAfterLast('.', "RAW").uppercase(Locale.ROOT).ifBlank { "RAW" }
+                counts[rawExt] = (counts[rawExt] ?: 0) + 1
+            }
+        }
+        dirStats?.formatCounts?.forEach { (ext, count) ->
+            counts[ext] = (counts[ext] ?: 0) + count
+        }
+        counts.entries.sortedByDescending { it.value }
+    }
+
+    val directoryCounts = remember(selectedMedia, selectedDirectories) {
+        val map = LinkedHashMap<String, Int>()
+        for (item in selectedMedia) {
+            val parent = item.path.substringBeforeLast('/', "").ifBlank { item.bucketName }
+            if (parent.isNotBlank()) {
+                map[parent] = (map[parent] ?: 0) + 1
+            }
+        }
+        for (dir in selectedDirectories) {
+            val path = dir.absolutePath
+            if (path.isNotBlank()) {
+                map[path] = (map[path] ?: 0) + 1
+            }
+        }
+        map.entries.sortedByDescending { it.value }
+    }
+
+    val dateRange = remember(selectedMedia, currentLocale, timelineDateFormat, customTimelineDateFormat) {
+        val dates = selectedMedia.map { it.dateTaken }.filter { it > 0L }
+        if (dates.isEmpty()) null else {
+            val minMs = dates.min()
+            val maxMs = dates.max()
+            val tf = DateFormat.getTimeInstance(DateFormat.SHORT, currentLocale)
+            val formatter = getTimelineFormatter(
+                format = timelineDateFormat,
+                isSameYear = false,
+                showDayOfWeek = false,
+                locale = currentLocale,
+                customPattern = customTimelineDateFormat,
+                smartYearHiding = false,
+            )
+            fun fmt(ms: Long): String {
+                val localDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+                return "${localDate.format(formatter)} · ${tf.format(Date(ms))}"
+            }
+            fmt(minMs) to fmt(maxMs)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = (screenHeightDp * 0.78f).dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.properties_selection_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Summary Card
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.Info, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text(stringResource(R.string.properties_summary_section), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                        val totalTopCount = selectedMedia.size + selectedDirectories.size
+                        val breakdownParts = buildList {
+                            if (selectedDirectories.isNotEmpty()) {
+                                add(stringResource(R.string.properties_breakdown_folders, selectedDirectories.size))
+                            }
+                            val totalPhotos = mediaPhotoCount + (dirStats?.photoCount ?: 0)
+                            val totalVideos = mediaVideoCount + (dirStats?.videoCount ?: 0)
+                            if (totalPhotos > 0) add(stringResource(R.string.properties_breakdown_photos, totalPhotos))
+                            if (totalVideos > 0) add(stringResource(R.string.properties_breakdown_videos, totalVideos))
+                        }
+                        DetailItem(
+                            stringResource(R.string.properties_selected_items),
+                            stringResource(R.string.properties_breakdown_items, totalTopCount)
+                        )
+                        if (breakdownParts.isNotEmpty()) {
+                            Text(
+                                text = breakdownParts.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val currentStats = dirStats
+                        if (currentStats == null) {
+                            DetailItem(stringResource(R.string.properties_total_size), stringResource(R.string.properties_calculating_size))
+                        } else {
+                            val totalBytes = mediaBytes + currentStats.totalBytes
+                            val formattedSize = formatFileSize(totalBytes)
+                            val formattedExact = "%,d B".format(currentLocale, totalBytes)
+                            DetailItem(
+                                stringResource(R.string.properties_total_size),
+                                if (totalBytes >= 1000L) "$formattedSize ($formattedExact)" else formattedSize
+                            )
+                        }
+                        if (totalVideoDurationMs > 0L) {
+                            DetailItem(stringResource(R.string.properties_total_duration), formatMediaDuration(totalVideoDurationMs))
+                        }
+                    }
+                }
+
+                // Date Range Card
+                if (dateRange != null) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Outlined.CalendarToday, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                Text(stringResource(R.string.properties_date_range), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                            DetailItem(stringResource(R.string.properties_earliest), dateRange.first)
+                            if (dateRange.second != dateRange.first) {
+                                DetailItem(stringResource(R.string.properties_latest), dateRange.second)
+                            }
+                        }
+                    }
+                }
+
+                // Locations / Directories Card
+                if (directoryCounts.isNotEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Outlined.Folder, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                Text(
+                                    stringResource(
+                                        if (directoryCounts.size == 1) R.string.properties_location_single
+                                        else R.string.properties_locations_section
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (directoryCounts.size == 1) {
+                                SelectionContainer {
+                                    Text(
+                                        text = directoryCounts.first().key,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            } else {
+                                directoryCounts.take(15).forEach { (dirPath, count) ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        SelectionContainer(Modifier.weight(1f).padding(end = 10.dp)) {
+                                            Text(
+                                                text = dirPath,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                        Text(
+                                            text = "$count",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                                if (directoryCounts.size > 15) {
+                                    Text(
+                                        text = "+${directoryCounts.size - 15}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Formats Card
+                if (formatBreakdown.isNotEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Outlined.Category, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                Text(stringResource(R.string.properties_formats_section), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                            Text(
+                                text = formatBreakdown.joinToString(" · ") { "${it.key} (${it.value})" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

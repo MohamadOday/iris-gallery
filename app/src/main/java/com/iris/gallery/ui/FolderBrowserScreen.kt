@@ -1,12 +1,20 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.iris.gallery.ui
 
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,13 +45,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.outlined.ViewList
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SdCard
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -52,13 +71,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import java.text.SimpleDateFormat
@@ -78,7 +100,9 @@ import com.iris.gallery.R
 import com.iris.gallery.data.CornerStyle
 import com.iris.gallery.data.GridSpacing
 import com.iris.gallery.data.MediaImage
+import com.iris.gallery.data.SecureSharingMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -103,11 +127,13 @@ fun FolderBrowserScreen(
     gridSpacing: GridSpacing = GridSpacing.STANDARD,
     timelineDateFormat: com.iris.gallery.data.TimelineDateFormat = com.iris.gallery.data.TimelineDateFormat.SYSTEM_DEFAULT,
     customTimelineDateFormat: String = "d. MMMM yyyy",
+    secureSharingMode: SecureSharingMode = SecureSharingMode.OFF,
     favorites: Set<Long> = emptySet(),
     onOpenMedia: (MediaImage, List<MediaImage>) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val storageRoots = remember { getStorageRoots(context) }
     var currentDirectory by remember {
         mutableStateOf(
@@ -117,20 +143,30 @@ fun FolderBrowserScreen(
     var isListView by rememberSaveable { mutableStateOf(false) }
     var folderItems by remember { mutableStateOf<List<FolderItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectionMenuExpanded by remember { mutableStateOf(false) }
+    var showPropertiesSheet by remember { mutableStateOf(false) }
+    var confirmDeleteDialog by remember { mutableStateOf(false) }
+
+    val isSelectionMode = selectedPaths.isNotEmpty()
 
     val isAtRoot = remember(currentDirectory, storageRoots) {
         storageRoots.any { it.absolutePath == currentDirectory.absolutePath } || currentDirectory.parentFile == null
     }
 
     BackHandler(enabled = true) {
-        if (!isAtRoot && currentDirectory.parentFile != null) {
+        if (isSelectionMode) {
+            selectedPaths = emptySet()
+        } else if (!isAtRoot && currentDirectory.parentFile != null) {
             currentDirectory = currentDirectory.parentFile!!
         } else {
             onBack()
         }
     }
 
-    LaunchedEffect(currentDirectory) {
+    LaunchedEffect(currentDirectory, reloadNonce) {
+        selectedPaths = emptySet()
         isLoading = true
         folderItems = withContext(Dispatchers.IO) {
             loadDirectoryContents(currentDirectory)
@@ -140,45 +176,152 @@ fun FolderBrowserScreen(
 
     val directories = remember(folderItems) { folderItems.filter { it.isDirectory } }
     val mediaFiles = remember(folderItems) { folderItems.mapNotNull { it.mediaImage } }
+    val allSelectablePaths = remember(folderItems) {
+        folderItems.mapTo(mutableSetOf()) { it.file.absolutePath }
+    }
+    val selectedDirectories = remember(directories, selectedPaths) {
+        directories.filter { it.file.absolutePath in selectedPaths }.map { it.file }
+    }
+    val selectedMediaItems = remember(mediaFiles, selectedPaths) {
+        mediaFiles.filter { it.path in selectedPaths }
+    }
+
+    fun togglePathSelection(path: String) {
+        selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
+                    if (isSelectionMode) {
                         Text(
-                            text = if (isAtRoot) stringResource(R.string.section_folder_view) else currentDirectory.name,
+                            text = stringResource(R.string.selected_count, selectedPaths.size),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = currentDirectory.absolutePath,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    } else {
+                        Column {
+                            Text(
+                                text = if (isAtRoot) stringResource(R.string.section_folder_view) else currentDirectory.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = currentDirectory.absolutePath,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        if (!isAtRoot && currentDirectory.parentFile != null) {
-                            currentDirectory = currentDirectory.parentFile!!
-                        } else {
-                            onBack()
+                    if (isSelectionMode) {
+                        IconButton(onClick = { selectedPaths = emptySet() }) {
+                            Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_clear_selection))
                         }
-                    }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.action_back))
+                    } else {
+                        IconButton(onClick = {
+                            if (!isAtRoot && currentDirectory.parentFile != null) {
+                                currentDirectory = currentDirectory.parentFile!!
+                            } else {
+                                onBack()
+                            }
+                        }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.action_back))
+                        }
                     }
                 },
                 actions = {
-                    IconButton(onClick = { isListView = !isListView }) {
-                        Icon(
-                            if (isListView) Icons.Outlined.GridView else Icons.AutoMirrored.Outlined.ViewList,
-                            contentDescription = stringResource(if (isListView) R.string.view_grid else R.string.view_list)
-                        )
+                    if (isSelectionMode) {
+                        val allSelected = allSelectablePaths.isNotEmpty() && selectedPaths.size >= allSelectablePaths.size
+                        IconButton(onClick = {
+                            selectedPaths = if (allSelected) emptySet() else allSelectablePaths
+                        }) {
+                            Icon(
+                                Icons.Outlined.SelectAll,
+                                contentDescription = stringResource(if (allSelected) R.string.action_clear_selection else R.string.action_select_all),
+                                tint = if (allSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (selectedMediaItems.isNotEmpty() && selectedDirectories.isEmpty()) {
+                            IconButton(onClick = {
+                                val toShare = selectedMediaItems
+                                scope.launch {
+                                    val uris = prepareShareUris(context, toShare, secureSharingMode)
+                                    if (uris.isEmpty()) return@launch
+                                    val mimeType = toShare.map { it.mimeType.ifBlank { if (it.isVideo) "video/*" else "image/*" } }
+                                        .distinct()
+                                        .let { types ->
+                                            when {
+                                                types.size == 1 -> types.first()
+                                                types.all { it.startsWith("image/") } -> "image/*"
+                                                types.all { it.startsWith("video/") } -> "video/*"
+                                                else -> "*/*"
+                                            }
+                                        }
+                                    val intent = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+                                        type = mimeType
+                                        if (uris.size == 1) {
+                                            putExtra(Intent.EXTRA_STREAM, uris.first())
+                                        } else {
+                                            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                                        }
+                                        clipData = ClipData.newUri(context.contentResolver, mimeType, uris.first()).apply {
+                                            uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+                                        }
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(intent, context.getString(R.string.action_share_media)))
+                                    }
+                                }
+                            }) {
+                                Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.action_share))
+                            }
+                        }
+                        IconButton(onClick = { confirmDeleteDialog = true }) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.action_delete))
+                        }
+                        Box {
+                            IconButton(onClick = { selectionMenuExpanded = true }) {
+                                Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.action_more))
+                            }
+                            DropdownMenu(
+                                expanded = selectionMenuExpanded,
+                                onDismissRequest = { selectionMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_properties)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                                    onClick = {
+                                        selectionMenuExpanded = false
+                                        showPropertiesSheet = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(if (allSelected) R.string.action_clear_selection else R.string.action_select_all)) },
+                                    leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
+                                    onClick = {
+                                        selectionMenuExpanded = false
+                                        selectedPaths = if (allSelected) emptySet() else allSelectablePaths
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        IconButton(onClick = { isListView = !isListView }) {
+                            Icon(
+                                if (isListView) Icons.Outlined.GridView else Icons.AutoMirrored.Outlined.ViewList,
+                                contentDescription = stringResource(if (isListView) R.string.view_grid else R.string.view_list)
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
@@ -310,14 +453,26 @@ fun FolderBrowserScreen(
                             )
                         }
                         items(directories, key = { it.file.absolutePath }) { item ->
+                            val isSelected = item.file.absolutePath in selectedPaths
                             Card(
                                 shape = RoundedCornerShape(cornerStyle.dp.dp),
                                 colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    containerColor = if (isSelected)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    else
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                                 ),
+                                border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { currentDirectory = item.file }
+                                    .clip(RoundedCornerShape(cornerStyle.dp.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isSelectionMode) togglePathSelection(item.file.absolutePath)
+                                            else currentDirectory = item.file
+                                        },
+                                        onLongClick = { togglePathSelection(item.file.absolutePath) }
+                                    )
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -357,12 +512,21 @@ fun FolderBrowserScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Icon(
-                                        Icons.AutoMirrored.Outlined.ArrowForwardIos,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.outline
-                                    )
+                                    if (isSelectionMode) {
+                                        Icon(
+                                            if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
+                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.AutoMirrored.Outlined.ArrowForwardIos,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.outline
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -380,14 +544,26 @@ fun FolderBrowserScreen(
                             )
                         }
                         items(mediaFiles, key = { it.id }) { image ->
+                            val isSelected = image.path in selectedPaths
                             Card(
                                 shape = RoundedCornerShape(cornerStyle.dp.dp),
                                 colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                    containerColor = if (isSelected)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    else
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                                 ),
+                                border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenMedia(image, mediaFiles) }
+                                    .clip(RoundedCornerShape(cornerStyle.dp.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isSelectionMode) togglePathSelection(image.path)
+                                            else onOpenMedia(image, mediaFiles)
+                                        },
+                                        onLongClick = { togglePathSelection(image.path) }
+                                    )
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -453,6 +629,14 @@ fun FolderBrowserScreen(
                                             }
                                         }
                                     }
+                                    if (isSelectionMode) {
+                                        Icon(
+                                            if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(end = 6.dp).size(22.dp),
+                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -478,39 +662,64 @@ fun FolderBrowserScreen(
                             )
                         }
                         items(directories, key = { it.file.absolutePath }) { item ->
+                            val isSelected = item.file.absolutePath in selectedPaths
                             Card(
                                 shape = RoundedCornerShape(cornerStyle.dp.dp),
                                 colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    containerColor = if (isSelected)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    else
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                                 ),
+                                border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { currentDirectory = item.file }
+                                    .clip(RoundedCornerShape(cornerStyle.dp.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isSelectionMode) togglePathSelection(item.file.absolutePath)
+                                            else currentDirectory = item.file
+                                        },
+                                        onLongClick = { togglePathSelection(item.file.absolutePath) }
+                                    )
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Folder,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Text(
-                                        text = item.file.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.folder_items_count, item.mediaCount),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Folder,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Text(
+                                            text = item.file.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.folder_items_count, item.mediaCount),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isSelectionMode) {
+                                        Icon(
+                                            if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                                            contentDescription = null,
+                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(8.dp)
+                                                .size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -528,14 +737,23 @@ fun FolderBrowserScreen(
                             )
                         }
                         items(mediaFiles, key = { it.id }) { image ->
+                            val isSelected = image.path in selectedPaths
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
-                                    .clickable { onOpenMedia(image, mediaFiles) }
+                                    .clip(RoundedCornerShape(cornerStyle.dp.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isSelectionMode) togglePathSelection(image.path)
+                                            else onOpenMedia(image, mediaFiles)
+                                        },
+                                        onLongClick = { togglePathSelection(image.path) }
+                                    )
                             ) {
                                 Card(
                                     shape = RoundedCornerShape(cornerStyle.dp.dp),
+                                    border = if (isSelected) BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary) else null,
                                     modifier = Modifier.fillMaxSize()
                                 ) {
                                     MediaThumbnail(
@@ -545,12 +763,84 @@ fun FolderBrowserScreen(
                                         isFavorite = image.id in favorites
                                     )
                                 }
+                                if (isSelectionMode) {
+                                    Icon(
+                                        imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                                        contentDescription = null,
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f))
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showPropertiesSheet && isSelectionMode) {
+        SelectionPropertiesSheet(
+            selectedMedia = selectedMediaItems,
+            selectedDirectories = selectedDirectories,
+            timelineDateFormat = timelineDateFormat,
+            customTimelineDateFormat = customTimelineDateFormat,
+            onDismiss = { showPropertiesSheet = false }
+        )
+    }
+
+    if (confirmDeleteDialog && isSelectionMode) {
+        val countToDelete = selectedPaths.size
+        AlertDialog(
+            onDismissRequest = { confirmDeleteDialog = false },
+            title = { Text(stringResource(R.string.folder_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.folder_delete_confirm_desc, countToDelete)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val pathsToDelete = selectedPaths.toList()
+                    confirmDeleteDialog = false
+                    scope.launch {
+                        val (deletedPaths, failedCount) = withContext(Dispatchers.IO) {
+                            val deleted = mutableListOf<String>()
+                            var failed = 0
+                            for (p in pathsToDelete) {
+                                val f = File(p)
+                                val ok = runCatching {
+                                    if (f.isDirectory) f.deleteRecursively() else f.delete()
+                                }.getOrDefault(false)
+                                if (ok || !f.exists()) deleted.add(p) else failed++
+                            }
+                            deleted to failed
+                        }
+                        if (deletedPaths.isNotEmpty()) {
+                            MediaScannerConnection.scanFile(context, deletedPaths.toTypedArray(), null, null)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.toast_folder_deleted_count, deletedPaths.size),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        if (failedCount > 0) {
+                            Toast.makeText(context, R.string.toast_folder_delete_failed, Toast.LENGTH_LONG).show()
+                        }
+                        selectedPaths = emptySet()
+                        reloadNonce++
+                    }
+                }) {
+                    Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 }
 

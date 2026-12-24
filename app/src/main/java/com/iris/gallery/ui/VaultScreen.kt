@@ -94,7 +94,9 @@ internal fun buildVaultAlbums(
         AlbumSort.NEWEST, AlbumSort.CUSTOM -> albums.sortedByDescending { it.cover.timelineTimestamp(dateSource) }
         AlbumSort.OLDEST -> albums.sortedBy { it.cover.timelineTimestamp(dateSource) }
         AlbumSort.NAME -> albums.sortedWith { a, b -> NaturalOrderComparator.compare(a.name, b.name) }
+        AlbumSort.NAME_DESC -> albums.sortedWith { a, b -> NaturalOrderComparator.compare(b.name, a.name) }
         AlbumSort.ITEM_COUNT -> albums.sortedWith(compareByDescending<MediaAlbum> { it.images.size }.thenBy { it.name.lowercase() })
+        AlbumSort.ITEM_COUNT_ASC -> albums.sortedWith(compareBy<MediaAlbum> { it.images.size }.thenBy { it.name.lowercase() })
     }
 }
 
@@ -123,6 +125,7 @@ internal fun VaultContent(
     onSetDateSelection: (List<Long>, Boolean) -> Unit,
     onRequestUnlock: () -> Unit,
     onRegisterBoundsResolver: (((Long) -> Rect?) -> Unit)? = null,
+    onRegisterScrollToMedia: ((suspend (Long) -> Unit) -> Unit)? = null,
     onOpenMedia: (MediaImage, List<MediaImage>) -> Unit,
 ) {
     if (!lockedAuthorized) {
@@ -200,38 +203,44 @@ internal fun VaultContent(
         if (currentAlbumMedia.isEmpty() && searchQuery.isNotBlank()) {
             VaultEmptySearchState(query = searchQuery, padding = padding, onClearSearch = onClearSearch)
         } else {
-            PhotoGrid(
-                images = currentAlbumMedia,
-                padding = padding,
-                gridState = gridState,
-                cellSize = cellSize,
-                onCellSizeChange = onCellSizeChange,
-                layoutMode = settings.photoGridLayout,
-                animateGifThumbnails = settings.animateGifThumbnails,
-                showTimeline = showTimelineForSort,
-                timelineDateSource = settings.timelineDateSource,
-                timelineDateFormat = settings.timelineDateFormat,
-                customTimelineDateFormat = settings.customTimelineDateFormat,
-                useRelativeDates = settings.useRelativeDates,
-                showDayOfWeek = settings.showDayOfWeek,
-                abbreviateDayOfWeek = settings.abbreviateDayOfWeek,
-                smartYearHiding = settings.smartYearHiding,
-                cornerStyle = settings.cornerStyle,
-                gridSpacing = settings.gridSpacing,
-                showVideoDuration = settings.showVideoDurationBadge,
-                showFormatBadge = settings.showMediaFormatBadge,
-                selectedIds = selectedIds,
-                favorites = favorites,
-                onToggleSelection = onToggleSelection,
-                onSetSelection = onSetSelection,
-                onSetBatchSelection = onSetBatchSelection,
-                onSetDateSelection = onSetDateSelection,
-                onRegisterBoundsResolver = onRegisterBoundsResolver,
-                onOpen = { media ->
-                    if (selectedIds.isNotEmpty()) onToggleSelection(media.id)
-                    else onOpenMedia(media, currentAlbumMedia)
-                },
-            )
+            androidx.compose.runtime.key(selectedLockedAlbum) {
+                val albumGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+                PhotoGrid(
+                    images = currentAlbumMedia,
+                    padding = padding,
+                    gridState = albumGridState,
+                    cellSize = cellSize,
+                    onCellSizeChange = onCellSizeChange,
+                    layoutMode = settings.photoGridLayout,
+                    animateGifThumbnails = settings.animateGifThumbnails,
+                    showTimeline = showTimelineForSort,
+                    timelineDateSource = settings.timelineDateSource,
+                    timelineDateFormat = settings.timelineDateFormat,
+                    customTimelineDateFormat = settings.customTimelineDateFormat,
+                    useRelativeDates = settings.useRelativeDates,
+                    showDayOfWeek = settings.showDayOfWeek,
+                    abbreviateDayOfWeek = settings.abbreviateDayOfWeek,
+                    smartYearHiding = settings.smartYearHiding,
+                    cornerStyle = settings.cornerStyle,
+                    gridSpacing = settings.gridSpacing,
+                    showVideoDuration = settings.showVideoDurationBadge,
+                    showFormatBadge = settings.showMediaFormatBadge,
+                    showFileNames = settings.showFileNames,
+                    showFastScrollbar = settings.showFastScrollbar,
+                    selectedIds = selectedIds,
+                    favorites = favorites,
+                    onToggleSelection = onToggleSelection,
+                    onSetSelection = onSetSelection,
+                    onSetBatchSelection = onSetBatchSelection,
+                    onSetDateSelection = onSetDateSelection,
+                    onRegisterBoundsResolver = onRegisterBoundsResolver,
+                    onRegisterScrollToMedia = onRegisterScrollToMedia,
+                    onOpen = { media ->
+                        if (selectedIds.isNotEmpty()) onToggleSelection(media.id)
+                        else onOpenMedia(media, currentAlbumMedia)
+                    },
+                )
+            }
         }
         return
     }
@@ -405,6 +414,8 @@ internal fun VaultContent(
                     gridSpacing = settings.gridSpacing,
                     showVideoDuration = settings.showVideoDurationBadge,
                     showFormatBadge = settings.showMediaFormatBadge,
+                    showFileNames = settings.showFileNames,
+                    showFastScrollbar = settings.showFastScrollbar,
                     selectedIds = selectedIds,
                     favorites = favorites,
                     onToggleSelection = onToggleSelection,
@@ -412,6 +423,7 @@ internal fun VaultContent(
                     onSetBatchSelection = onSetBatchSelection,
                     onSetDateSelection = onSetDateSelection,
                     onRegisterBoundsResolver = onRegisterBoundsResolver,
+                    onRegisterScrollToMedia = onRegisterScrollToMedia,
                     onOpen = { media ->
                         if (selectedIds.isNotEmpty()) onToggleSelection(media.id)
                         else onOpenMedia(media, allSortedMedia)

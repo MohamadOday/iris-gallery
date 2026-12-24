@@ -139,7 +139,7 @@ class VaultRepository(private val context: Context) {
                     isVideo = item.isVideo,
                     durationMs = item.durationMs,
                     mimeType = item.mimeType,
-                    sizeBytes = if (item.sizeBytes > 0) item.sizeBytes else file.length(),
+                    sizeBytes = file.length(),
                     orientation = item.orientation,
                     title = item.title,
                     description = item.description,
@@ -632,6 +632,184 @@ class VaultRepository(private val context: Context) {
         writeIndex(currentItems)
         val reloaded = loadVaultItems()
         reloaded.firstOrNull { abs(it.id) == targetId }
+    }
+
+    suspend fun renameVaultItem(id: Long, newName: String): MediaImage? = indexLocked {
+        val targetId = abs(id)
+        val cleanedInput = sanitizeFileName(newName.trim())
+        if (cleanedInput.isBlank()) return@indexLocked null
+        val currentItems = (readIndexStrict() ?: salvageCorruptIndex()).toMutableList()
+        val index = currentItems.indexOfFirst { it.id == targetId }
+        if (index < 0) return@indexLocked null
+        val existing = currentItems[index]
+        val oldExt = existing.originalName.substringAfterLast('.', "")
+        val finalName = if (!cleanedInput.contains('.') && oldExt.isNotBlank()) {
+            "$cleanedInput.$oldExt"
+        } else {
+            cleanedInput
+        }
+        val updatedOriginalPath = if (existing.originalPath.contains('/')) {
+            existing.originalPath.substringBeforeLast('/') + "/" + finalName
+        } else {
+            existing.originalPath
+        }
+        currentItems[index] = existing.copy(
+            originalName = finalName,
+            originalPath = updatedOriginalPath,
+            dateModified = System.currentTimeMillis(),
+        )
+        if (!writeIndex(currentItems)) return@indexLocked null
+        val reloaded = loadVaultItems()
+        reloaded.firstOrNull { abs(it.id) == targetId }
+    }
+
+    suspend fun overwriteVaultItem(
+        source: MediaImage,
+        bytes: ByteArray,
+        mimeType: String,
+        exifTags: Map<String, String>,
+    ): MediaImage? = indexLocked {
+        val targetId = abs(source.id)
+        val currentItems = (readIndexStrict() ?: salvageCorruptIndex()).toMutableList()
+        val index = currentItems.indexOfFirst { it.id == targetId }
+        if (index < 0) return@indexLocked null
+        val existing = currentItems[index]
+        val targetFile = File(vaultDir, existing.vaultFileName)
+        val tempFile = File(vaultDir, ".${existing.vaultFileName}.iris_tmp")
+
+        val written = runCatching {
+            FileOutputStream(tempFile).use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            applyVaultExifTags(tempFile, exifTags)
+            if (Build.VERSION.SDK_INT >= 26) {
+                java.nio.file.Files.move(
+                    tempFile.toPath(),
+                    targetFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            } else {
+                if (targetFile.exists()) targetFile.delete()
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
+                }
+            }
+            targetFile.exists() && targetFile.length() > 0L
+        }.getOrElse {
+            runCatching { tempFile.delete() }
+            false
+        }
+        if (!written) return@indexLocked null
+
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { android.graphics.BitmapFactory.decodeFile(targetFile.absolutePath, bounds) }
+        val newWidth = if (bounds.outWidth > 0) bounds.outWidth else existing.width
+        val newHeight = if (bounds.outHeight > 0) bounds.outHeight else existing.height
+        val now = System.currentTimeMillis()
+        runCatching { targetFile.setLastModified(now) }
+
+        currentItems[index] = existing.copy(
+            width = newWidth,
+            height = newHeight,
+            sizeBytes = targetFile.length(),
+            orientation = 0,
+            mimeType = mimeType.ifBlank { existing.mimeType },
+            dateModified = now,
+        )
+        if (!writeIndex(currentItems)) return@indexLocked null
+        val reloaded = loadVaultItems()
+        reloaded.firstOrNull { abs(it.id) == targetId }
+    }
+
+    suspend fun saveEditedCopyInVault(
+        source: MediaImage,
+        bytes: ByteArray,
+        extension: String,
+        mimeType: String,
+        exifTags: Map<String, String>,
+    ): MediaImage? = indexLocked {
+        val currentItems = (readIndexStrict() ?: salvageCorruptIndex()).toMutableList()
+        val existing = currentItems.firstOrNull { it.id == abs(source.id) }
+        val uniqueId = generateUniqueId(currentItems)
+        val baseName = source.name.substringBeforeLast('.').ifBlank { "photo_$uniqueId" }
+        val cleanExt = extension.lowercase(Locale.ROOT).ifBlank { "jpg" }
+        val newOriginalName = sanitizeFileName("${baseName}_iris.$cleanExt")
+        val prefix = "${uniqueId}_"
+        val vaultFileName = prefix + truncateToFileSystemLimit(prefix, newOriginalName)
+        val targetFile = File(vaultDir, vaultFileName)
+        val tempFile = File(vaultDir, ".${vaultFileName}.iris_tmp")
+
+        val written = runCatching {
+            FileOutputStream(tempFile).use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            applyVaultExifTags(tempFile, exifTags)
+            if (targetFile.exists()) targetFile.delete()
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            targetFile.exists() && targetFile.length() > 0L
+        }.getOrElse {
+            runCatching { tempFile.delete() }
+            runCatching { targetFile.delete() }
+            false
+        }
+        if (!written) return@indexLocked null
+
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { android.graphics.BitmapFactory.decodeFile(targetFile.absolutePath, bounds) }
+        val now = System.currentTimeMillis()
+        val preservedTaken = source.dateTaken.takeIf { it > 0L } ?: now
+        val newOriginalPath = existing?.originalPath?.takeIf { it.contains('/') }?.let {
+            it.substringBeforeLast('/') + "/" + newOriginalName
+        } ?: ""
+
+        val newItem = VaultItem(
+            id = uniqueId,
+            vaultFileName = vaultFileName,
+            originalName = newOriginalName,
+            originalPath = newOriginalPath,
+            originalBucketName = existing?.originalBucketName?.ifBlank { "Locked" }
+                ?: source.bucketName.ifBlank { "Locked" },
+            originalBucketId = existing?.originalBucketId ?: source.bucketId,
+            dateTaken = preservedTaken,
+            dateLocked = now,
+            width = if (bounds.outWidth > 0) bounds.outWidth else source.width,
+            height = if (bounds.outHeight > 0) bounds.outHeight else source.height,
+            isVideo = false,
+            durationMs = 0L,
+            mimeType = mimeType.ifBlank { "image/jpeg" },
+            sizeBytes = targetFile.length(),
+            orientation = 0,
+            title = source.title,
+            description = source.description,
+            dateModified = now,
+            dateAdded = now,
+        )
+        currentItems.add(newItem)
+        if (!persistIndexVerified(currentItems)) {
+            runCatching { targetFile.delete() }
+            return@indexLocked null
+        }
+        val reloaded = loadVaultItems()
+        reloaded.firstOrNull { abs(it.id) == uniqueId }
+    }
+
+    private fun applyVaultExifTags(file: File, tags: Map<String, String>) {
+        if (!file.exists()) return
+        runCatching {
+            val exif = ExifInterface(file)
+            for ((tag, value) in tags) {
+                exif.setAttribute(tag, value)
+            }
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            exif.setAttribute(ExifInterface.TAG_SOFTWARE, "Iris Gallery")
+            exif.saveAttributes()
+        }
     }
 
     suspend fun deletePermanently(mediaList: List<MediaImage>) = indexLocked {

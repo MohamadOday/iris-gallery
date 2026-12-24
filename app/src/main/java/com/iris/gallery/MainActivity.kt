@@ -73,17 +73,48 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val activeIntent = currentIntentState.value ?: intent
-            val pickerMode = activeIntent.action == Intent.ACTION_PICK || activeIntent.action == Intent.ACTION_GET_CONTENT
-            val isCameraReviewAction = activeIntent.action == "com.android.camera.action.REVIEW" ||
-                activeIntent.action == "android.provider.MediaStore.ACTION_REVIEW"
-            val isViewAction = activeIntent.action == Intent.ACTION_VIEW ||
-                activeIntent.action == Intent.ACTION_EDIT ||
-                isCameraReviewAction
+            val isLaunchedFromHistory = (activeIntent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+            val pickerMode = !isLaunchedFromHistory &&
+                (activeIntent.action == Intent.ACTION_PICK || activeIntent.action == Intent.ACTION_GET_CONTENT)
+            val isCameraReviewAction = !isLaunchedFromHistory && (
+                activeIntent.action == "com.android.camera.action.REVIEW" ||
+                    activeIntent.action == "android.provider.MediaStore.ACTION_REVIEW" ||
+                    activeIntent.action == "android.provider.MediaStore.ACTION_REVIEW_SECURE"
+                )
+            val isViewAction = !isLaunchedFromHistory && (
+                activeIntent.action == Intent.ACTION_VIEW ||
+                    activeIntent.action == Intent.ACTION_EDIT ||
+                    isCameraReviewAction
+                )
             val requestedType = activeIntent.type
-            val rawViewUri = activeIntent.data ?: activeIntent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-            val viewUri = rawViewUri.takeIf { isViewAction }
-            val isEditAction = activeIntent.action == Intent.ACTION_EDIT
-            val shouldOpenLatest = isCameraReviewAction && rawViewUri == null
+            val extraStreamUri = if (isViewAction) {
+                runCatching {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        activeIntent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        activeIntent.getParcelableExtra(Intent.EXTRA_STREAM) as? android.net.Uri
+                    }
+                }.getOrNull()
+            } else null
+            val rawViewUri = if (isViewAction) {
+                activeIntent.data
+                    ?: activeIntent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                    ?: extraStreamUri
+            } else null
+            val isMediaStoreCollectionUri = rawViewUri != null &&
+                rawViewUri.authority == MediaStore.AUTHORITY &&
+                rawViewUri.lastPathSegment?.toLongOrNull() == null
+            val hasSpecificItemUri = rawViewUri != null && !isMediaStoreCollectionUri
+            val isCollectionDirIntent = isViewAction && !hasSpecificItemUri && (
+                requestedType?.startsWith("vnd.android.cursor.dir/") == true ||
+                isMediaStoreCollectionUri
+            )
+            val viewUri = rawViewUri.takeIf { isViewAction && hasSpecificItemUri }
+            val isEditAction = !isLaunchedFromHistory && activeIntent.action == Intent.ACTION_EDIT
+            val shouldOpenLatest = (isCameraReviewAction && viewUri == null) || isCollectionDirIntent
+            val openMemories = !isLaunchedFromHistory &&
+                runCatching { activeIntent.getBooleanExtra("open_memories", false) }.getOrDefault(false)
             val intentGeneration = intentGenerationState.value
 
             val settings by settingsPreferences.state.collectAsStateWithLifecycle()
@@ -98,7 +129,7 @@ class MainActivity : ComponentActivity() {
                     requestedType = requestedType.takeIf { pickerMode },
                     initialViewUri = viewUri,
                     initialEditMode = isEditAction,
-                    initialMemories = activeIntent.getBooleanExtra("open_memories", false),
+                    initialMemories = openMemories,
                     initialOpenLatest = shouldOpenLatest,
                     initialIntentGeneration = intentGeneration,
                     onPick = if (pickerMode) {{ media ->

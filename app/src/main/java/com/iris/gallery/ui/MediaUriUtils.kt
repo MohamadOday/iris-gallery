@@ -114,25 +114,40 @@ internal fun isPathExcluded(mediaPath: String, excludedFolders: Set<String>): Bo
     for (raw in excludedFolders) {
         val clean = raw.trim().trimEnd('/')
         if (clean.isBlank()) continue
-        if (normalizedMedia == clean || normalizedMedia.startsWith("$clean/")) {
+        if (normalizedMedia.equals(clean, ignoreCase = true) || normalizedMedia.startsWith("$clean/", ignoreCase = true)) {
             return true
         }
         if (clean.startsWith("/")) {
             val rel = clean.removePrefix("/")
             val primary = "/storage/emulated/0/$rel"
-            if (normalizedMedia == primary || normalizedMedia.startsWith("$primary/")) {
+            if (normalizedMedia.equals(primary, ignoreCase = true) || normalizedMedia.startsWith("$primary/", ignoreCase = true)) {
                 return true
             }
-            if (normalizedMedia.contains("$clean/")) {
+            if (normalizedMedia.contains("$clean/", ignoreCase = true)) {
                 return true
             }
         } else {
-            if (normalizedMedia.contains("/$clean/")) {
+            if (normalizedMedia.contains("/$clean/", ignoreCase = true)) {
                 return true
             }
         }
     }
     return false
+}
+
+internal fun shouldIncludeMediaPath(
+    mediaPath: String,
+    mode: com.iris.gallery.data.FolderFilterMode,
+    excludedFolders: Set<String>,
+    includedFolders: Set<String>,
+): Boolean {
+    return when (mode) {
+        com.iris.gallery.data.FolderFilterMode.BLACKLIST -> !isPathExcluded(mediaPath, excludedFolders)
+        com.iris.gallery.data.FolderFilterMode.WHITELIST -> {
+            if (includedFolders.isEmpty()) true
+            else isPathExcluded(mediaPath, includedFolders)
+        }
+    }
 }
 
 private val GPS_METADATA_TAGS = listOf(

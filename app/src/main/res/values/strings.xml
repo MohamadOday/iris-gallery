@@ -736,6 +736,7 @@
     <string name="excluded_folders_desc">Manage folders hidden from the gallery</string>
     <string name="toast_folder_excluded">Folder excluded from gallery</string>
     <string name="toast_folder_unexcluded">Folder restored to gallery</string>
+    <string name="toast_no_system_folder_picker">No system file picker app is available or enabled</string>
     <string name="toast_share_failed">Could not prepare media for sharing</string>
     <string name="action_copy_image">Copy image</string>
     <string name="toast_image_copied">Image copied to clipboard</string>
@@ -1103,4 +1104,86 @@
     <string name="toast_vault_backup_imported_with_skipped">Restored %1$d Vault items (%2$d duplicates skipped)</string>
     <string name="toast_vault_backup_all_duplicates">All %1$d Vault items are already in your Vault</string>
     <string name="toast_vault_backup_import_failed">Could not restore Vault backup</string>
+    <string name="settings_file_names_title">Show file names</string>
+    <string name="settings_file_names_desc">Display file names below each item in the media grid</string>
+    <string name="settings_fast_scrollbar_title">Fast scrollbar</string>
+    <string name="settings_fast_scrollbar_desc">Show the draggable scrollbar thumb on the right edge of the photo grid</string>
+    <string name="settings_manage_media_title">Media Management Permission</string>
+    <string name="settings_manage_media_desc_granted">Media management granted — deleting and trashing items skips Android confirmation popups.</string>
+    <string name="settings_manage_media_desc_prompt">Allow Iris to manage media so deleting photos skips Android\'s system prompt and uses an in-app confirmation instead.</string>
+    <string name="delete_dont_ask_session">Don\'t ask again in this session</string>
+    <string name="delete_trash_desc_silent">Move to Trash? You can restore it within 30 days.</string>
+
+    <!-- Folder Whitelist Mode (#285) -->
+    <string name="folder_filter_title">Folder filter</string>
+    <string name="folder_filter_desc">Exclude folders or whitelist only folders to show</string>
+    <string name="folder_filter_mode_blacklist">Exclude</string>
+    <string name="folder_filter_mode_whitelist">Include only</string>
+    <string name="folder_filter_blacklist_hint">Media in these folders and their subfolders is hidden from the gallery.</string>
+    <string name="folder_filter_whitelist_hint">Only media in these folders and their subfolders is shown. While empty, all folders are shown.</string>
+    <string name="no_whitelisted_folders">No whitelisted folders yet — all folders are currently shown.</string>
+    <string name="dialog_add_whitelisted_folder_title">Whitelist folder</string>
+    <string name="dialog_choose_album_to_whitelist_title">Choose album to include</string>
+    <string name="whitelist_option_choose_album">Choose album to include</string>
+    <string name="whitelist_option_choose_album_desc">Pick from folders detected on your device</string>
+    <string name="whitelist_option_system_picker_desc">Browse storage to whitelist a root folder and its subfolders</string>
+    <string name="toast_folder_whitelisted">Folder added to whitelist</string>
+    <string name="toast_folder_unwhitelisted">Folder removed from whitelist</string>
+    <string name="dialog_folder_already_whitelisted">Folder is already whitelisted</string>
+    <string name="action_add_whitelisted_folder">Add folder</string>
+
+    <!-- Viewer Bottom Bar Customization (#301) -->
+    <string name="settings_viewer_bottom_bar_title">Viewer bottom bar</string>
+    <string name="settings_viewer_bottom_bar_desc">Choose and reorder buttons in the photo viewer bottom bar</string>
+    <string name="action_customize_viewer_bar">Customize bottom bar</string>
+    <string name="dialog_customize_viewer_bar_title">Customize viewer bottom bar</string>
+    <string name="dialog_customize_viewer_bar_desc">Toggle and reorder actions shown at the bottom of the viewer. Scroll horizontally if more than 5 are enabled.</string>
+    <string name="viewer_action_share">Share</string>
+    <string name="viewer_action_favorite">Favorite</string>
+    <string name="viewer_action_edit">Edit</string>
+    <string name="viewer_action_move">Move</string>
+    <string name="viewer_action_copy">Copy</string>
+    <string name="viewer_action_rename">Rename</string>
+    <string name="viewer_action_lock">Lock</string>
+    <string name="viewer_action_delete">Delete</string>
+
+    <!-- Album Asc/Desc Sorting (#309) -->
+    <string name="sort_album_recent">Newest first</string>
+    <string name="sort_album_oldest">Oldest first</string>
+    <string name="sort_album_name_asc">Name (A to Z)</string>
+    <string name="sort_album_name_desc">Name (Z to A)</string>
+    <string name="sort_album_count_desc">Most items</string>
+    <string name="sort_album_count_asc">Fewest items</string>
+    <string name="action_toggle_sort_direction">Reverse sort direction</string>
+
+    <!-- Multi-select Properties & Folder Browser Selection (#306) -->
+    <string name="action_properties">Properties</string>
+    <string name="properties_selection_title">Properties</string>
+    <string name="properties_summary_section">Summary</string>
+    <string name="properties_selected_items">Selected</string>
+    <string name="properties_total_size">Total size</string>
+    <string name="properties_total_duration">Total duration</string>
+    <string name="properties_calculating_size">Calculating…</string>
+    <string name="properties_breakdown_items">%1$d items</string>
+    <string name="properties_breakdown_photos">%1$d photos</string>
+    <string name="properties_breakdown_videos">%1$d videos</string>
+    <string name="properties_breakdown_folders">%1$d folders</string>
+    <string name="properties_date_range">Date range</string>
+    <string name="properties_earliest">Earliest</string>
+    <string name="properties_latest">Latest</string>
+    <string name="properties_locations_section">Locations</string>
+    <string name="properties_location_single">Directory</string>
+    <string name="properties_formats_section">Formats</string>
+    <string name="action_select_albums">Select albums</string>
+    <string name="select_albums_desc">Select multiple albums to view combined properties</string>
+    <string name="album_properties_desc">View folder path, total size, and media details</string>
+    <string name="folder_delete_confirm_title">Delete selected items?</string>
+    <string name="folder_delete_confirm_desc">Permanently delete %1$d selected item(s) from storage? This cannot be undone.</string>
+    <string name="toast_folder_deleted_count">Deleted %1$d item(s)</string>
+    <string name="toast_folder_delete_failed">Could not delete some selected items</string>
+
+    <!-- Locked Folder Editing (#280) -->
+    <string name="toast_edited_saved_vault">Saved copy in Locked Folder</string>
+    <string name="toast_edited_overwritten_vault">Updated in Locked Folder</string>
+    <string name="editor_vault_save_hint">Saved privately inside Locked Folder</string>
 </resources>

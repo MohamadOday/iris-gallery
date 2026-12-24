@@ -93,6 +93,7 @@ class TrashRepository(private val context: Context) {
     }
 
     fun hasAllFilesAccess(): Boolean = StorageAccess.hasWriteAccess(context)
+    fun hasSilentDeleteAccess(): Boolean = StorageAccess.hasSilentDeleteAccess(context)
 
     fun autoPurgeOldItems(): Int = synchronized(indexLock) {
         val items = readIndex().toMutableList()
@@ -175,14 +176,17 @@ class TrashRepository(private val context: Context) {
 
     fun deleteFromStorage(item: MediaImage): Boolean {
         var deleted = false
+        val hasDirectFileAccess = hasAllFilesAccess()
         if (item.path.isNotBlank()) {
             val file = File(item.path)
             if (file.exists()) {
                 val fDel = runCatching { file.delete() }.getOrDefault(false)
                 val cDel = if (!fDel && file.exists()) runCatching { file.canonicalFile.delete() }.getOrDefault(false) else false
                 deleted = fDel || cDel
-            } else {
-                // The original is already gone, so the trash copy is the only one left.
+            } else if (hasDirectFileAccess) {
+                // Only treat a missing File as already deleted when we actually hold raw
+                // storage access; under Scoped Storage (including MANAGE_MEDIA), File.exists()
+                // can return false even when MediaStore still holds the file.
                 deleted = true
             }
         }
@@ -235,7 +239,7 @@ class TrashRepository(private val context: Context) {
         val currentItems = readIndex().toMutableList()
         val trashedList = mutableListOf<MediaImage>()
         val originalList = mutableListOf<MediaImage>()
-        val hasManagerAccess = hasAllFilesAccess()
+        val canDeleteSilently = hasSilentDeleteAccess()
 
         for (item in mediaList) {
             val uniqueId = generateUniqueId(currentItems)
@@ -337,7 +341,7 @@ class TrashRepository(private val context: Context) {
 
         var silentSuccess = false
         val deletedOriginalIds = mutableSetOf<Long>()
-        if (hasManagerAccess && trashedList.isNotEmpty()) {
+        if (canDeleteSilently && trashedList.isNotEmpty()) {
             for (item in originalList) {
                 if (deleteFromStorage(item)) {
                     deletedOriginalIds.add(item.id)

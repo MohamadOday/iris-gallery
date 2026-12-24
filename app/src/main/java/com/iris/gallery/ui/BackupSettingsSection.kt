@@ -144,7 +144,11 @@ internal fun rememberBackupSettingsController(
     LaunchedEffect(actions.lockedAuthorized) {
         if (actions.lockedAuthorized && pendingVaultExportAfterAuth) {
             pendingVaultExportAfterAuth = false
-            showVaultExportPasswordDialog = true
+            if (actions.vaultFileCount > 0) {
+                showVaultExportPasswordDialog = true
+            } else {
+                Toast.makeText(context, R.string.settings_vault_backup_empty, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -390,7 +394,13 @@ internal fun rememberBackupSettingsController(
                         pendingVaultExportPassword = password.toCharArray()
                         showVaultExportPasswordDialog = false
                         val stamp = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-                        exportVaultBackupLauncher.launch("iris-vault-backup-$stamp.irisvault")
+                        runCatching {
+                            exportVaultBackupLauncher.launch("iris-vault-backup-$stamp.irisvault")
+                        }.onFailure {
+                            pendingVaultExportPassword?.fill('\u0000')
+                            pendingVaultExportPassword = null
+                            Toast.makeText(context, R.string.toast_no_system_folder_picker, Toast.LENGTH_LONG).show()
+                        }
                     },
                 ) {
                     Text(stringResource(R.string.settings_vault_backup_export))
@@ -735,9 +745,18 @@ internal fun rememberBackupSettingsController(
     return BackupSettingsController(
         actions = actions,
         isBusy = { backupBusy },
-        launchExportJson = { exportBackupLauncher.launch(BackupManager.defaultBackupFileName()) },
-        launchImportJson = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-        launchPickFolder = { pickAutoBackupFolderLauncher.launch(null) },
+        launchExportJson = {
+            runCatching { exportBackupLauncher.launch(BackupManager.defaultBackupFileName()) }
+                .onFailure { Toast.makeText(context, R.string.toast_no_system_folder_picker, Toast.LENGTH_LONG).show() }
+        },
+        launchImportJson = {
+            runCatching { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
+                .onFailure { Toast.makeText(context, R.string.toast_no_system_folder_picker, Toast.LENGTH_LONG).show() }
+        },
+        launchPickFolder = {
+            runCatching { pickAutoBackupFolderLauncher.launch(null) }
+                .onFailure { Toast.makeText(context, R.string.toast_no_system_folder_picker, Toast.LENGTH_LONG).show() }
+        },
         runBackupNow = {
             backupBusy = true
             scope.launch {
@@ -778,7 +797,10 @@ internal fun rememberBackupSettingsController(
                 showVaultExportPasswordDialog = true
             }
         },
-        launchImportVault = { importVaultBackupLauncher.launch(arrayOf("*/*")) },
+        launchImportVault = {
+            runCatching { importVaultBackupLauncher.launch(arrayOf("*/*")) }
+                .onFailure { Toast.makeText(context, R.string.toast_no_system_folder_picker, Toast.LENGTH_LONG).show() }
+        },
     )
 }
 
@@ -1044,10 +1066,12 @@ internal fun BackupAndRestoreCard(
 
 @Composable
 internal fun EncryptedVaultBackupCard(
+    settings: SettingsState,
     controller: BackupSettingsController,
 ) {
     val context = LocalContext.current
     val busy = controller.isBusy()
+    val vaultLocked = settings.biometricLockEnabled && !controller.actions.lockedAuthorized
     val vaultCount = controller.actions.vaultFileCount
     val formattedVaultSize = remember(controller.actions.vaultTotalBytes) {
         android.text.format.Formatter.formatShortFileSize(context, controller.actions.vaultTotalBytes)
@@ -1081,10 +1105,10 @@ internal fun EncryptedVaultBackupCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = if (vaultCount > 0) {
-                    stringResource(R.string.settings_vault_backup_status, vaultCount, formattedVaultSize)
-                } else {
-                    stringResource(R.string.settings_vault_backup_empty)
+                text = when {
+                    vaultLocked -> stringResource(R.string.empty_locked_locked_state)
+                    vaultCount > 0 -> stringResource(R.string.settings_vault_backup_status, vaultCount, formattedVaultSize)
+                    else -> stringResource(R.string.settings_vault_backup_empty)
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1095,7 +1119,7 @@ internal fun EncryptedVaultBackupCard(
             ) {
                 Button(
                     onClick = controller.requestExportVault,
-                    enabled = !busy && vaultCount > 0,
+                    enabled = !busy && (vaultLocked || vaultCount > 0),
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
