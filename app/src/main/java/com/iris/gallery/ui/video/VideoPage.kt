@@ -97,10 +97,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import com.iris.gallery.ui.bottomSystemGestureDeadzonePx
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
@@ -192,6 +194,17 @@ fun VideoPage(
     }
 
     fun duration() = engine.player.duration.takeIf { it > 0 } ?: media.durationMs
+    val finishScrub: () -> Unit = {
+        if (scrubbing) {
+            // Final seek stays on CLOSEST_SYNC so the frame the user stopped at does not
+            // jump on release; EXACT is restored right after for all non-scrub seeks.
+            engine.player.seekTo((progress * duration()).toLong())
+            (engine.player as? ExoPlayer)?.setSeekParameters(SeekParameters.EXACT)
+            if (wasPlayingBeforeScrub && pageActive) engine.player.play()
+            wasPlayingBeforeScrub = false
+            scrubbing = false
+        }
+    }
     fun clamp(candidate: Offset, zoom: Float): Offset {
         if (zoom <= 1f || size.width <= 0 || size.height <= 0 || candidate.x.isNaN() || candidate.y.isNaN()) return Offset.Zero
         val containerAspect = size.width.toFloat() / size.height.coerceAtLeast(1)
@@ -812,9 +825,10 @@ fun VideoPage(
                 Text(formatTime((progress * duration()).toLong()), color = Color.White)
                 Text(formatTime(duration()), color = Color.White)
             }
+            val sliderLayoutDirection = LocalLayoutDirection.current
             Slider(
                 value = progress.coerceIn(0f, 1f),
-                modifier = Modifier.pointerInput(liveScrub) {
+                modifier = Modifier.pointerInput(liveScrub, media.id) {
                     if (!liveScrub) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -827,7 +841,9 @@ fun VideoPage(
                         val thumbPx = 4.dp.toPx()
                         val trackW = this.size.width.toFloat()
                         if (trackW > thumbPx) {
-                            progress = ((down.position.x - thumbPx / 2f) / (trackW - thumbPx)).coerceIn(0f, 1f)
+                            var fraction = (down.position.x - thumbPx / 2f) / (trackW - thumbPx)
+                            if (sliderLayoutDirection == LayoutDirection.Rtl) fraction = 1f - fraction
+                            progress = fraction.coerceIn(0f, 1f)
                             scrubSeekTo((progress * duration()).toLong())
                         }
                         try {
@@ -835,13 +851,7 @@ fun VideoPage(
                                 val event = awaitPointerEvent()
                             } while (event.changes.any { it.pressed })
                         } finally {
-                            runCatching {
-                                engine.player.seekTo((progress * duration()).toLong())
-                                if (wasPlayingBeforeScrub && pageActive) engine.player.play()
-                            }
-                            (engine.player as? ExoPlayer)?.setSeekParameters(SeekParameters.EXACT)
-                            wasPlayingBeforeScrub = false
-                            scrubbing = false
+                            runCatching { finishScrub() }
                         }
                     }
                 },
@@ -868,16 +878,12 @@ fun VideoPage(
                 },
                 onValueChangeFinished = {
                     if (liveScrub) {
-                        scrubSeekTo((progress * duration()).toLong())
-                        if (wasPlayingBeforeScrub && pageActive) {
-                            engine.player.play()
-                            wasPlayingBeforeScrub = false
-                        }
-                        (engine.player as? ExoPlayer)?.setSeekParameters(SeekParameters.EXACT)
+                        finishScrub()
                     } else {
                         engine.player.seekTo((progress * duration()).toLong())
+                        scrubbing = false
                     }
-                    scrubbing = false; preview = null
+                    preview = null
                 },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {

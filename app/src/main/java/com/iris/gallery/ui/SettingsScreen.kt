@@ -629,7 +629,8 @@ fun SettingsScreen(
         val hasAnyLayout = showGridLayout || showAnimateGifs || showGroupRawJpeg || showCornerStyle || showGridSpacing || showPhotosTileSize || showAlbumsTileSize
         val hasAnyBadges = showTimeline || showTimelineDateSource || showBadgeDuration || showBadgeFormats || showAlbumCount || showAlbumLabels
         val hasAnyViewer = showViewerHeader || showAutoplay || showLoop || showVideoDoubleTap ||
-            showVideoGestures || showUserComments || showFilmstrip || showPinchRotate || showImageRotateBtn || showMultiStageZoom
+            showVideoGestures || showUserComments || showFilmstrip || showPinchRotate || showImageRotateBtn || showMultiStageZoom ||
+            showVideoLiveScrub
         val hasAnyNavBehavior = showNavTabs || showTiltNavIcons || showNavBarStyle || showNavLabelMode ||
             showSelectionPillSetting || showAlbumFilters || showGlobalAlbumSearch || showHiddenItemsToggle ||
             showStartupTab || showPreferredEditor || showOverwrite
