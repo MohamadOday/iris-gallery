@@ -286,6 +286,10 @@ fun VideoPage(
             if (active) {
                 playing = false
                 engine.player.pause()
+                if (!liveScrub) {
+                    scrubbing = false
+                    preview = null
+                }
                 activity?.let { act ->
                     val lp = act.window.attributes
                     if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
@@ -922,7 +926,7 @@ fun VideoPage(
                 },
                 onValueChangeFinished = {
                     if (liveScrub) {
-                        finishScrub()
+                        runCatching { finishScrub() }
                     } else {
                         engine.player.seekTo((progress * duration()).toLong())
                         scrubbing = false
