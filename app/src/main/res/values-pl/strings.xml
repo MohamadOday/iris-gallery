@@ -1109,6 +1109,79 @@
     <string name="settings_manage_media_title">Uprawnienie do zarządzania multimediami</string>
     <string name="settings_manage_media_desc_granted">Przyznano dostęp do zarządzania multimediami — usuwanie i przenoszenie do kosza pomija systemowe okna potwierdzenia Androida.</string>
     <string name="settings_manage_media_desc_prompt">Zezwól aplikacji Iris na zarządzanie multimediami, aby usuwanie zdjęć pomijało monit systemowy Androida i korzystało z potwierdzenia w aplikacji.</string>
-    <string name="delete_dont_ask_session">Nie pytaj ponownie w tej sesji</string>
+    <string name="delete_dont_ask_session">Nie pytaj ponownie w tej sesji</string>   
     <string name="delete_trash_desc_silent">Przenieść do kosza? Możesz przywrócić element w ciągu 30 dni.</string>
+
+    <!-- Folder Whitelist Mode (#285) -->
+    <string name="folder_filter_title">Filtrowanie folderów</string>
+    <string name="folder_filter_desc">Wyklucz foldery lub wybierz tylko te do wyświetlenia</string>
+    <string name="folder_filter_mode_blacklist">Wyklucz</string>
+    <string name="folder_filter_mode_whitelist">Uwzględnij tylko</string>
+    <string name="folder_filter_blacklist_hint">Multimedia z tych folderów oraz ich podfolderów są ukryte w galerii.</string>
+    <string name="folder_filter_whitelist_hint">Wyświetlane są tylko multimedia z tych folderów i ich podfolderów. Gdy lista jest pusta, widoczne są wszystkie foldery.</string>
+    <string name="no_whitelisted_folders">Brak uwzględnionych folderów — obecnie wyświetlane są wszystkie foldery.</string>
+    <string name="dialog_add_whitelisted_folder_title">Dodaj folder do uwzględnionych</string>
+    <string name="dialog_choose_album_to_whitelist_title">Wybierz album do uwzględnienia</string>
+    <string name="whitelist_option_choose_album">Wybierz album do uwzględnienia</string>
+    <string name="whitelist_option_choose_album_desc">Wybierz z folderów wykrytych na urządzeniu</string>
+    <string name="whitelist_option_system_picker_desc">Przeglądaj pamięć, aby uwzględnić folder główny i jego podfoldery</string>
+    <string name="toast_folder_whitelisted">Dodano folder do uwzględnionych</string>
+    <string name="toast_folder_unwhitelisted">Usunięto folder z uwzględnionych</string>
+    <string name="dialog_folder_already_whitelisted">Ten folder jest już na liście uwzględnionych</string>
+    <string name="action_add_whitelisted_folder">Dodaj folder</string>
+
+    <!-- Viewer Bottom Bar Customization (#301) -->
+    <string name="settings_viewer_bottom_bar_title">Dolny pasek podglądu</string>
+    <string name="settings_viewer_bottom_bar_desc">Wybierz i zmień kolejność przycisków na dolnym pasku podglądu zdjęć</string>
+    <string name="action_customize_viewer_bar">Dostosuj dolny pasek</string>
+    <string name="dialog_customize_viewer_bar_title">Dostosuj dolny pasek podglądu</string>
+    <string name="dialog_customize_viewer_bar_desc">Włączaj i zmieniaj kolejność akcji u dołu ekranu podglądu. Przewijaj w poziomie, jeśli włączono więcej niż 5.</string>
+    <string name="viewer_action_share">Udostępnij</string>
+    <string name="viewer_action_favorite">Ulubione</string>
+    <string name="viewer_action_edit">Edytuj</string>
+    <string name="viewer_action_move">Przenieś</string>
+    <string name="viewer_action_copy">Kopiuj</string>
+    <string name="viewer_action_rename">Zmień nazwę</string>
+    <string name="viewer_action_lock">Zablokuj</string>
+    <string name="viewer_action_delete">Usuń</string>
+
+    <!-- Album Asc/Desc Sorting (#309) -->
+    <string name="sort_album_recent">Od najnowszych</string>
+    <string name="sort_album_oldest">Od najstarszych</string>
+    <string name="sort_album_name_asc">Nazwa (A–Z)</string>
+    <string name="sort_album_name_desc">Nazwa (Z–A)</string>
+    <string name="sort_album_count_desc">Najwięcej elementów</string>
+    <string name="sort_album_count_asc">Najmniej elementów</string>
+    <string name="action_toggle_sort_direction">Odwróć kierunek sortowania</string>
+
+    <!-- Multi-select Properties & Folder Browser Selection (#306) -->
+    <string name="action_properties">Właściwości</string>
+    <string name="properties_selection_title">Właściwości</string>
+    <string name="properties_summary_section">Podsumowanie</string>
+    <string name="properties_selected_items">Zaznaczone</string>
+    <string name="properties_total_size">Całkowity rozmiar</string>
+    <string name="properties_total_duration">Całkowity czas trwania</string>
+    <string name="properties_calculating_size">Obliczanie…</string>
+    <string name="properties_breakdown_items">Elementy: %1$d</string>
+    <string name="properties_breakdown_photos">Zdjęcia: %1$d</string>
+    <string name="properties_breakdown_videos">Filmy: %1$d</string>
+    <string name="properties_breakdown_folders">Foldery: %1$d</string>
+    <string name="properties_date_range">Zakres dat</string>
+    <string name="properties_earliest">Najwcześniejszy</string>
+    <string name="properties_latest">Najpóźniejszy</string>
+    <string name="properties_locations_section">Lokalizacje</string>
+    <string name="properties_location_single">Katalog</string>
+    <string name="properties_formats_section">Formaty</string>
+    <string name="action_select_albums">Zaznacz albumy</string>
+    <string name="select_albums_desc">Zaznacz wiele albumów, aby wyświetlić łączne właściwości</string>
+    <string name="album_properties_desc">Wyświetl ścieżkę folderu, całkowity rozmiar i szczegóły multimediów</string>
+    <string name="folder_delete_confirm_title">Usunąć zaznaczone elementy?</string>
+    <string name="folder_delete_confirm_desc">Trwale usunąć zaznaczone elementy (%1$d) z pamięci? Tej operacji nie można cofnąć.</string>
+    <string name="toast_folder_deleted_count">Usunięto elementy: %1$d</string>
+    <string name="toast_folder_delete_failed">Nie udało się usunąć niektórych zaznaczonych elementów</string>
+
+    <!-- Locked Folder Editing (#280) -->
+    <string name="toast_edited_saved_vault">Zapisano kopię w Zablokowanym folderze</string>
+    <string name="toast_edited_overwritten_vault">Zaktualizowano w Zablokowanym folderze</string>
+    <string name="editor_vault_save_hint">Zapisano prywatnie w Zablokowanym folderze</string>
 </resources>
